@@ -1,20 +1,21 @@
-# Gastos con tickets
+# Gastos con tickets (versión final)
 
-Página + una función serverless que lee tickets con la API de Gemini (Google AI Studio).
-
-## Estructura
-- `index.html`  → la app (HTML puro)
-- `api/leer-ticket.js` → función que llama a Gemini (la clave queda en el servidor)
+Carpeta lista para subir a Vercel (o Netlify, GitHub Pages). No necesita servidor ni variables de entorno.
 
 ## Subir a Vercel
-1. Subí esta carpeta a un repositorio de GitHub.
-2. En vercel.com: Add New → Project → elegí el repositorio → Deploy.
-3. En Settings → Environment Variables agregá:
-   - `GEMINI_API_KEY` → tu clave de https://aistudio.google.com/apikey
-   - `APP_PASSWORD` → una clave inventada por vos, para que nadie más gaste tu cuota
-   - (opcional) `GEMINI_MODEL` → si el modelo por defecto da error, poné acá otro nombre de modelo que veas en AI Studio
-4. Redeploy (Deployments → ⋯ → Redeploy) para que tome las variables.
+1. Subí ESTA carpeta (con todos los archivos) a GitHub, o arrastrala a vercel.com/new.
+2. Deploy. Listo.
+
+## Usar
+1. Abrí la página, tocá ⚙ y pegá tu clave de https://aistudio.google.com/apikey.
+2. Sacá fotos (📷) o elegí varias de la galería (🖼). Hasta 6 por tanda, se leen en 1 sola solicitud.
+3. Revisá cada ticket y guardá.
+
+## Instalar en el teléfono
+- Android (Chrome): menú ⋮ → "Instalar app" / "Agregar a pantalla principal".
+- iPhone (Safari): botón Compartir → "Agregar a pantalla de inicio".
+(Solo funciona con la página publicada, no abriendo el archivo local.)
 
 ## Notas
-- Los gastos se guardan en el navegador de cada persona (localStorage).
-- Para cambiar categorías: editá `CATS` en `index.html` y en `api/leer-ticket.js`.
+- Clave y gastos se guardan en cada dispositivo. Usá ⚙ → Exportar copia para respaldar o pasar a otro teléfono.
+- Si el modelo por defecto da error, cambiá el nombre en ⚙ Ajustes.
