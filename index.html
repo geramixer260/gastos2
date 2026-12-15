@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Mis gastos con tickets</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--tx:#1d1d1b;--mut:#6b6a64;--bd:#e2e0d8;--ac:#1f6f5c;--acx:#fff;--bad:#b3261e;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#171716;--card:#222220;--tx:#efeee9;--mut:#9d9b92;--bd:#34332f;--ac:#4fb89f;--acx:#10211c;--bad:#f2b8b5;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#171716;--card:#222220;--tx:#efeee9;--mut:#9d9b92;--bd:#34332f;--ac:#4fb89f;--acx:#10211c;--bad:#f2b8b5;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:720px;margin:0 auto;padding:16px}
+h1{font-size:1.4rem;margin:8px 0 16px}h2{font-size:1rem;margin:0 0 10px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;margin-bottom:14px}
+button,select,input{font:inherit;color:var(--tx)}
+button{background:var(--ac);color:var(--acx);border:0;border-radius:8px;padding:10px 14px;cursor:pointer}
+button.sec{background:transparent;color:var(--tx);border:1px solid var(--bd)}
+button:disabled{opacity:.5;cursor:default}
+input,select{width:100%;background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:9px}
+label{display:block;font-size:.8rem;color:var(--mut);margin-bottom:3px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.full{grid-column:1/-1}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+#prev{max-width:100%;max-height:220px;border-radius:8px;margin-top:10px;display:none}
+#msg{color:var(--mut);font-size:.9rem;margin-top:8px;min-height:1.2em}#msg.err{color:var(--bad)}
+.bar{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:.9rem}
+.bar .n{width:130px;flex:none}.bar .t{flex:1;background:var(--bg);border-radius:6px;height:14px;overflow:hidden}
+.bar .f{background:var(--ac);height:100%}.bar .v{width:92px;text-align:right;flex:none}
+.big{font-size:1.8rem;font-weight:600}
+.tw{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:.9rem}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--bd);white-space:nowrap}
+td.r,th.r{text-align:right}.x{background:none;color:var(--bad);padding:2px 8px}
+.empty{color:var(--mut);font-size:.9rem}
+</style>
+</head>
+<body>
+<main>
+<h1>Mis gastos con tickets</h1>
+
+<section class="card">
+  <h2>1. Subí la foto de un ticket</h2>
+  <div class="row">
+    <input id="file" type="file" accept="image/*" style="flex:1;min-width:200px">
+    <button id="read" disabled>Leer ticket</button>
+  </div>
+  <div id="passbox" style="display:none;margin-top:10px"><label for="pass">Clave de la app</label><input id="pass" type="password" autocomplete="off"></div>
+  <img id="prev" alt="Vista previa del ticket">
+  <div id="msg"></div>
+</section>
+
+<section class="card">
+  <h2>2. Revisá y guardá</h2>
+  <div class="grid">
+    <div class="full"><label for="f-name">Comercio</label><input id="f-name"></div>
+    <div><label for="f-date">Fecha</label><input id="f-date" type="date"></div>
+    <div><label for="f-total">Total (ARS)</label><input id="f-total" type="number" step="0.01" min="0" inputmode="decimal"></div>
+    <div class="full"><label for="f-cat">Categoría</label><select id="f-cat"></select></div>
+  </div>
+  <div class="row" style="margin-top:12px"><button id="save">Guardar gasto</button><button id="clear" class="sec">Limpiar</button></div>
+</section>
+
+<section class="card">
+  <div class="row" style="justify-content:space-between">
+    <h2 style="margin:0">Resumen</h2>
+    <select id="month" style="width:auto"></select>
+  </div>
+  <div class="big" id="total">$0</div>
+  <div id="bars"></div>
+</section>
+
+<section class="card">
+  <div class="row" style="justify-content:space-between;margin-bottom:8px">
+    <h2 style="margin:0">Gastos del mes</h2>
+    <button id="csv" class="sec">Exportar CSV</button>
+  </div>
+  <div class="tw"><table><thead><tr><th>Fecha</th><th>Comercio</th><th>Categoría</th><th class="r">Total</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+  <div id="none" class="empty">Todavía no hay gastos en este mes.</div>
+</section>
+</main>
+
+<script>
+const CATS=["Combustible","Supermercado","Comida y restaurantes","Farmacia y salud","Transporte","Hogar","Ropa","Ocio","Servicios","Otros"];
+const KEY="gastos-tickets-v1",PKEY="gastos-tickets-pass";
+const $=id=>document.getElementById(id);
+const money=n=>"$"+Number(n).toLocaleString("es-AR",{minimumFractionDigits:0,maximumFractionDigits:2});
+let items=[],blob=null;
+
+function load(){try{items=JSON.parse(localStorage.getItem(KEY)||"[]")}catch(e){items=[]}}
+function persist(){try{localStorage.setItem(KEY,JSON.stringify(items))}catch(e){say("No se pudo guardar en este navegador.",true)}}
+function say(t,err){const m=$("msg");m.textContent=t;m.className=err?"err":""}
+function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
+
+CATS.forEach(c=>{const o=el("option",c);o.value=c;$("f-cat").appendChild(o)});
+$("f-cat").value="Otros";
+$("f-date").value=new Date().toISOString().slice(0,10);
+
+// Reducir la foto para que sea liviana de enviar
+function shrink(file){
+  return new Promise((res,rej)=>{
+    const img=new Image(),u=URL.createObjectURL(file);
+    img.onload=()=>{
+      const s=Math.min(1,1400/Math.max(img.width,img.height));
+      const c=document.createElement("canvas");c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);
+      c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+      URL.revokeObjectURL(u);
+      c.toBlob(b=>b?res(b):rej(new Error("No se pudo procesar la imagen")),"image/jpeg",0.85);
+    };
+    img.onerror=()=>rej(new Error("No se pudo abrir la imagen"));
+    img.src=u;
+  });
+}
+
+$("file").addEventListener("change",async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{
+    blob=await shrink(f);
+    const p=$("prev");p.src=URL.createObjectURL(blob);p.style.display="block";
+    $("read").disabled=false;say("Foto lista. Tocá “Leer ticket”.");
+  }catch(err){say(err.message,true)}
+});
+
+function toB64(b){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(",")[1]);r.onerror=()=>rej(new Error("No se pudo leer la imagen"));r.readAsDataURL(b)})}
+try{$("pass").value=localStorage.getItem(PKEY)||""}catch(e){}
+
+$("read").addEventListener("click",async()=>{
+  if(!blob)return;
+  $("read").disabled=true;say("Leyendo el ticket…");
+  try{
+    const pw=$("pass").value;
+    const resp=await fetch("/api/leer-ticket",{method:"POST",headers:{"content-type":"application/json","x-app-password":pw},body:JSON.stringify({image:await toB64(blob)})});
+    if(resp.status===401){$("passbox").style.display="block";say("Ingresá la clave de la app y volvé a tocar “Leer ticket”.",true);return}
+    const r=await resp.json();
+    if(!resp.ok)throw new Error(r.error||"error");
+    try{localStorage.setItem(PKEY,pw)}catch(e){}
+    if(r.comercio)$("f-name").value=String(r.comercio);
+    if(/^\d{4}-\d{2}-\d{2}$/.test(r.fecha||""))$("f-date").value=r.fecha;
+    if(Number(r.total)>0)$("f-total").value=Number(r.total);
+    if(CATS.includes(r.categoria))$("f-cat").value=r.categoria;
+    say("Listo. Revisá los datos antes de guardar: la IA puede equivocarse.");
+  }catch(err){
+    say("No pude leer el ticket. Probá con otra foto o cargalo a mano.",true);
+  }finally{$("read").disabled=false}
+});
+
+function clearForm(){
+  $("f-name").value="";$("f-total").value="";$("f-cat").value="Otros";
+  $("f-date").value=new Date().toISOString().slice(0,10);
+  $("file").value="";blob=null;$("prev").style.display="none";$("read").disabled=true;
+}
+$("clear").addEventListener("click",()=>{clearForm();say("")});
+
+$("save").addEventListener("click",()=>{
+  const total=parseFloat($("f-total").value),date=$("f-date").value;
+  if(!(total>0)||!date){say("Falta la fecha o el total.",true);return}
+  items.push({id:Date.now().toString(36),name:$("f-name").value.trim()||"Sin nombre",date,total,cat:$("f-cat").value});
+  persist();clearForm();say("Gasto guardado.");
+  render($("month").value||date.slice(0,7),date.slice(0,7));
+});
+
+function monthsList(){
+  const s=new Set(items.map(i=>i.date.slice(0,7)));s.add(new Date().toISOString().slice(0,7));
+  return [...s].sort().reverse();
+}
+function render(pick,force){
+  const sel=$("month"),ms=monthsList(),cur=force||pick||ms[0];
+  sel.replaceChildren(...ms.map(m=>{const o=el("option",m);o.value=m;return o}));
+  sel.value=ms.includes(cur)?cur:ms[0];
+  const m=sel.value,list=items.filter(i=>i.date.slice(0,7)===m).sort((a,b)=>b.date.localeCompare(a.date));
+  const tot=list.reduce((a,i)=>a+i.total,0);
+  $("total").textContent=money(tot);
+  const by={};list.forEach(i=>by[i.cat]=(by[i.cat]||0)+i.total);
+  const ent=Object.entries(by).sort((a,b)=>b[1]-a[1]),max=ent.length?ent[0][1]:1;
+  $("bars").replaceChildren(...ent.map(([c,v])=>{
+    const r=el("div",null,"bar"),t=el("div",null,"t"),f=el("div",null,"f");
+    f.style.width=(v/max*100)+"%";t.appendChild(f);
+    r.append(el("div",c,"n"),t,el("div",money(v),"v"));return r;
+  }));
+  $("rows").replaceChildren(...list.map(i=>{
+    const tr=document.createElement("tr");
+    tr.append(el("td",i.date),el("td",i.name),el("td",i.cat),el("td",money(i.total),"r"));
+    const td=document.createElement("td"),b=el("button","✕","x");b.title="Borrar";b.setAttribute("aria-label","Borrar gasto");
+    b.onclick=()=>{items=items.filter(x=>x.id!==i.id);persist();render(m)};
+    td.appendChild(b);tr.appendChild(td);return tr;
+  }));
+  $("none").style.display=list.length?"none":"block";
+}
+$("month").addEventListener("change",()=>render($("month").value));
+
+$("csv").addEventListener("click",()=>{
+  const q=v=>'"'+String(v).replace(/"/g,'""')+'"';
+  const csv=["fecha,comercio,categoria,total",...items.map(i=>[i.date,q(i.name),q(i.cat),i.total].join(","))].join("\n");
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob(["\ufeff"+csv],{type:"text/csv;charset=utf-8"}));
+  a.download="gastos.csv";a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+});
+
+load();render();
+</script>
+</body>
+</html>
