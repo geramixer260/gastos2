@@ -55,12 +55,10 @@ dialog{background:var(--card);color:var(--tx);border:1px solid var(--bd);border-
 
 <section id="settings" class="card" style="display:none">
   <h2>Ajustes</h2>
-  <label for="s-key">Clave propia de Google AI Studio (opcional)</label>
-  <input id="s-key" type="password" autocomplete="off" placeholder="Vacío = usa la clave integrada">
   <label for="s-model" style="margin-top:10px">Modelo</label>
   <input id="s-model" autocomplete="off">
-  <p class="empty" style="margin:8px 0">La app ya trae una clave integrada. Si pegás otra, se usa esa (queda guardada solo en este dispositivo). Dejala vacía para volver a la integrada.</p>
-  <button id="s-save">Guardar clave y modelo</button>
+  <p class="empty" style="margin:8px 0">La clave de Gemini se configura en el servidor y no se guarda en este dispositivo.</p>
+  <button id="s-save">Guardar modelo</button>
 
   <h3>Categorías</h3>
   <div id="catlist"></div>
@@ -127,10 +125,10 @@ dialog{background:var(--card);color:var(--tx);border:1px solid var(--bd);border-
 
 <script>
 const DEF_CATS=["Combustible","Supermercado","Comida y restaurantes","Farmacia y salud","Transporte","Hogar","Ropa","Ocio","Servicios","Otros"];
-const K={key:"gastos-tickets-gkey2",model:"gastos-tickets-gmodel2",cats:"gastos-tickets-cats",items:"gastos-tickets-v1"};
-const DEF_KEY="AQ.Ab8RN6KpqitB9vLmHkzfEWIqO8fNDESspf4p_htP_9Ijb59New",MODEL_DEF="gemini-3.5-flash-lite",MAX=6,FALLBACK="Otros";
+const K={legacyKey:"gastos-tickets-gkey2",model:"gastos-tickets-gmodel2",cats:"gastos-tickets-cats",items:"gastos-tickets-v1"};
+const MODEL_DEF="gemini-3.5-flash-lite",MAX=6,FALLBACK="Otros";
 const $=id=>document.getElementById(id);
-const ls={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:v}catch(e){return d}},set(k,v){try{localStorage.setItem(k,v);return true}catch(e){return false}}};
+const ls={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:v}catch(e){return d}},set(k,v){try{localStorage.setItem(k,v);return true}catch(e){return false}},del(k){try{localStorage.removeItem(k)}catch(e){}}};
 const money=n=>"$"+Number(n).toLocaleString("es-AR",{minimumFractionDigits:0,maximumFractionDigits:2});
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 const today=()=>new Date().toISOString().slice(0,10);
@@ -143,7 +141,8 @@ try{cats=JSON.parse(ls.get(K.cats,"null"));if(!Array.isArray(cats)||!cats.length
 if(!cats.includes(FALLBACK))cats.push(FALLBACK);
 const saveItems=()=>{if(!ls.set(K.items,JSON.stringify(items)))say("No se pudo guardar en este navegador.",true)};
 const saveCats=()=>ls.set(K.cats,JSON.stringify(cats));
-function getCfg(){return{key:ls.get(K.key,"")||DEF_KEY,model:ls.get(K.model,"")||MODEL_DEF}}
+ls.del(K.legacyKey);
+function getCfg(){return{model:ls.get(K.model,"")||MODEL_DEF}}
 
 function catSelect(sel,val){
   const list=cats.includes(val)||!val?cats:[...cats,val];
@@ -201,9 +200,9 @@ async function askGemini(blobs){
   const c=getCfg(),parts=[];
   for(let i=0;i<blobs.length;i++){parts.push({text:"Imagen "+(i+1)+":"});parts.push({inline_data:{mime_type:"image/jpeg",data:await toB64(blobs[i])}})}
   parts.push({text:buildPrompt(blobs.length)});
-  const resp=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(c.model)+":generateContent",{
-    method:"POST",headers:{"content-type":"application/json","x-goog-api-key":c.key},
-    body:JSON.stringify({contents:[{parts}],generationConfig:{responseMimeType:"application/json",temperature:0}})
+  const resp=await fetch("/api/gemini",{
+    method:"POST",headers:{"content-type":"application/json"},
+    body:JSON.stringify({model:c.model,contents:[{parts}],generationConfig:{responseMimeType:"application/json",temperature:0}})
   });
   const d=await resp.json();
   if(!resp.ok){const e=new Error((d.error&&d.error.message)||String(resp.status));e.api=true;throw e}
@@ -213,7 +212,6 @@ async function askGemini(blobs){
 }
 $("read").onclick=async()=>{
   if(!queue.length)return;
-  if(!getCfg().key){$("settings").style.display="block";say("Falta la clave de Google AI Studio (⚙ Ajustes).",true);return}
   $("read").disabled=true;say("Leyendo "+queue.length+" ticket(s)…");
   const batch=queue.slice();
   try{
@@ -316,11 +314,11 @@ $("e-save").onclick=()=>{
 $("gear").onclick=()=>{const x=$("settings");x.style.display=x.style.display==="none"?"block":"none"};
 $("s-close").onclick=()=>$("settings").style.display="none";
 $("s-save").onclick=()=>{
-  const k=$("s-key").value.trim(),m=$("s-model").value.trim()||MODEL_DEF;
-  if(!ls.set(K.key,k)||!ls.set(K.model,m)){say("No se pudo guardar en este navegador.",true);return}
-  say(k?"Clave propia guardada en este dispositivo.":"Se usará la clave integrada.");
+  const m=$("s-model").value.trim()||MODEL_DEF;
+  if(!ls.set(K.model,m)){say("No se pudo guardar en este navegador.",true);return}
+  say("Modelo guardado.");
 };
-{$("s-key").value=ls.get(K.key,"");$("s-model").value=getCfg().model}
+{$("s-model").value=getCfg().model}
 
 function refreshSelects(map){
   cards.forEach(c=>{let v=c.cat.value;if(map&&map[v]!==undefined)v=map[v];catSelect(c.cat,cats.includes(v)?v:FALLBACK)});

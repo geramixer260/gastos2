@@ -1,13 +1,16 @@
-# Gastos con tickets (versión final)
+# Gastos con tickets
 
-Carpeta lista para subir a Vercel (o Netlify, GitHub Pages). No necesita servidor ni variables de entorno.
+App web estática con una función serverless de Vercel para consultar Gemini.
 
 ## Subir a Vercel
-1. Subí ESTA carpeta (con todos los archivos) a GitHub, o arrastrala a vercel.com/new.
-2. Deploy. Listo.
+1. Importá el repositorio en Vercel.
+2. En **Settings → Environment Variables**, agregá `GEMINI_API_KEY` con una clave nueva de Google AI Studio.
+3. Volvé a desplegar el proyecto.
+
+La función `api/gemini.js` usa esa variable en el servidor; la clave no se incluye en `index.html` ni se envía al navegador. Este proyecto necesita Vercel (u otro hosting que ejecute una función Node equivalente); un hosting puramente estático no puede ejecutar el endpoint.
 
 ## Usar
-1. Abrí la página: ya trae la clave y el modelo (gemini-3.5-flash-lite) integrados. En ⚙ podés usar otra clave u otro modelo.
+1. Abrí la página. El modelo inicial es `gemini-3.5-flash-lite`; podés cambiarlo en ⚙.
 2. Sacá fotos (📷) o elegí varias de la galería (🖼). Hasta 6 por tanda, se leen en 1 sola solicitud.
 3. Revisá cada ticket y guardá.
 
@@ -17,8 +20,8 @@ Carpeta lista para subir a Vercel (o Netlify, GitHub Pages). No necesita servido
 (Solo funciona con la página publicada, no abriendo el archivo local.)
 
 ## Notas
-- Clave y gastos se guardan en cada dispositivo. Usá ⚙ → Exportar copia para respaldar o pasar a otro teléfono.
+- Los gastos y preferencias del modelo se guardan en cada dispositivo. Usá ⚙ → Exportar copia para respaldar o pasar a otro teléfono.
 - Si el modelo por defecto da error, cambiá el nombre en ⚙ Ajustes.
 
 ## Importante sobre la clave
-La clave está escrita dentro de `index.html`. Cualquiera que abra la página publicada puede verla. Usala solo si el link es privado (Vercel: Settings → Deployment Protection) o no lo compartís. Si se filtra, borrala y creá otra en aistudio.google.com/apikey.
+No agregues la clave al código ni a archivos versionados. Configurá `GEMINI_API_KEY` como variable de entorno en Vercel. Como el endpoint usa esa clave para las solicitudes, protegé también el acceso al sitio (por ejemplo, con **Vercel Deployment Protection**) para evitar que terceros consuman tu cuota. Si una clave ya estuvo en el código o se compartió, revocala y generá otra en Google AI Studio.
