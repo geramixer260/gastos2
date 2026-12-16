@@ -13,6 +13,8 @@ La función `api/gemini.js` usa esa variable en el servidor; la clave no se incl
 1. Abrí la página. El modelo inicial es `gemini-3.5-flash-lite`; podés cambiarlo en ⚙.
 2. Sacá fotos (📷) o elegí varias de la galería (🖼). Hasta 6 por tanda, se leen en 1 sola solicitud.
 3. Revisá cada ticket y guardá.
+4. En el resumen podés fijar topes mensuales por categoría; el historial permite buscar comercios, filtrar categorías y fechas, y ver el gasto mes a mes.
+5. Si corregís la categoría de un gasto, la app recuerda esa categoría para los próximos tickets del mismo comercio. Podés editar o borrar esas reglas desde ⚙.
 
 ## Instalar en el teléfono
 - Android (Chrome): menú ⋮ → "Instalar app" / "Agregar a pantalla principal".
@@ -20,7 +22,7 @@ La función `api/gemini.js` usa esa variable en el servidor; la clave no se incl
 (Solo funciona con la página publicada, no abriendo el archivo local.)
 
 ## Notas
-- Los gastos y preferencias del modelo se guardan en cada dispositivo. Usá ⚙ → Exportar copia para respaldar o pasar a otro teléfono.
+- Los gastos, presupuestos, reglas de comercio y preferencias del modelo se guardan en cada dispositivo. Usá ⚙ → Exportar copia para respaldar o pasar a otro teléfono.
 - Si el modelo por defecto da error, cambiá el nombre en ⚙ Ajustes.
 
 ## Importante sobre la clave
