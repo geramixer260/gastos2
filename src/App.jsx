@@ -1,0 +1,944 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+
+const DEFAULT_CATEGORIES = [
+  "Combustible",
+  "Supermercado",
+  "Comida y restaurantes",
+  "Farmacia y salud",
+  "Transporte",
+  "Hogar",
+  "Ropa",
+  "Ocio",
+  "Servicios",
+  "Otros",
+];
+const FALLBACK = "Otros";
+const MODEL_DEFAULT = "gemini-3.5-flash-lite";
+const MAX_TICKETS = 6;
+const STORAGE = {
+  model: "gastos-tickets-gmodel2",
+  categories: "gastos-tickets-cats",
+  items: "gastos-tickets-v1",
+  budgets: "gastos-tickets-budgets",
+  rules: "gastos-tickets-merchant-rules",
+};
+
+function readStored(key, fallback) {
+  try {
+    const value = localStorage.getItem(key);
+    return value == null ? fallback : JSON.parse(value);
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStored(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function initialCategories() {
+  const stored = readStored(STORAGE.categories, null);
+  const categories = Array.isArray(stored) && stored.length ? stored : [...DEFAULT_CATEGORIES];
+  return categories.includes(FALLBACK) ? categories : [...categories, FALLBACK];
+}
+
+function initialBudgets() {
+  const stored = readStored(STORAGE.budgets, {});
+  return stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
+}
+
+function initialRules() {
+  const stored = readStored(STORAGE.rules, []);
+  return Array.isArray(stored) ? stored.filter(rule => rule && typeof rule.name === "string" && typeof rule.cat === "string") : [];
+}
+
+const money = value => "$" + Number(value).toLocaleString("es-AR", { maximumFractionDigits: 2 });
+const today = () => new Date().toISOString().slice(0, 10);
+const makeId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const normalize = value => String(value ?? "").trim().toLowerCase();
+const findRule = (rules, name) => rules.find(rule => normalize(rule.name) === normalize(name));
+
+function readFileAsBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1]);
+    reader.onerror = () => reject(new Error("No se pudo leer la imagen."));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function shrinkImage(file) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    const url = URL.createObjectURL(file);
+    image.onload = () => {
+      const scale = Math.min(1, 1400 / Math.max(image.width, image.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(image.width * scale);
+      canvas.height = Math.round(image.height * scale);
+      canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      canvas.toBlob(
+        blob => (blob ? resolve(blob) : reject(new Error("No se pudo procesar la imagen."))),
+        "image/jpeg",
+        0.85,
+      );
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("No se pudo abrir la imagen."));
+    };
+    image.src = url;
+  });
+}
+
+function CategorySelect({ id, value, categories, onChange, label }) {
+  const options = categories.includes(value) || !value ? categories : [...categories, value];
+  return (
+    <select id={id} aria-label={label} value={value || FALLBACK} onChange={event => onChange(event.target.value)}>
+      {options.map(category => <option key={category} value={category}>{category}</option>)}
+    </select>
+  );
+}
+
+function previousMonth(month) {
+  const [year, monthNumber] = month.split("-").map(Number);
+  const date = new Date(year, monthNumber - 1, 1);
+  date.setMonth(date.getMonth() - 1);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function App() {
+  const [items, setItems] = useState(() => {
+    const stored = readStored(STORAGE.items, []);
+    return Array.isArray(stored) ? stored : [];
+  });
+  const [categories, setCategories] = useState(initialCategories);
+  const [budgets, setBudgets] = useState(initialBudgets);
+  const [merchantRules, setMerchantRules] = useState(initialRules);
+  const [model, setModel] = useState(() => {
+    try {
+      return localStorage.getItem(STORAGE.model) || MODEL_DEFAULT;
+    } catch {
+      return MODEL_DEFAULT;
+    }
+  });
+  const [modelDraft, setModelDraft] = useState(model);
+  const [queue, setQueue] = useState([]);
+  const [reviews, setReviews] = useState([]);
+  const [message, setMessage] = useState({ text: "", error: false });
+  const [reading, setReading] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [newCategory, setNewCategory] = useState("");
+  const [ruleDrafts, setRuleDrafts] = useState({});
+  const [month, setMonth] = useState(today().slice(0, 7));
+  const [search, setSearch] = useState("");
+  const [filterCategory, setFilterCategory] = useState("*");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [editing, setEditing] = useState(null);
+  const [editValues, setEditValues] = useState(null);
+  const cameraInput = useRef(null);
+  const galleryInput = useRef(null);
+  const backupInput = useRef(null);
+  const dialogRef = useRef(null);
+
+  useEffect(() => {
+    if (!writeStored(STORAGE.items, items)) setMessage({ text: "No se pudieron guardar los gastos en este navegador.", error: true });
+  }, [items]);
+  useEffect(() => {
+    if (!writeStored(STORAGE.categories, categories)) setMessage({ text: "No se pudieron guardar las categorías en este navegador.", error: true });
+  }, [categories]);
+  useEffect(() => {
+    if (!writeStored(STORAGE.budgets, budgets)) setMessage({ text: "No se pudieron guardar los presupuestos en este navegador.", error: true });
+  }, [budgets]);
+  useEffect(() => {
+    if (!writeStored(STORAGE.rules, merchantRules)) setMessage({ text: "No se pudieron guardar las reglas en este navegador.", error: true });
+  }, [merchantRules]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE.model, model);
+    } catch {
+      setMessage({ text: "No se pudo guardar el modelo en este navegador.", error: true });
+    }
+  }, [model]);
+  useEffect(() => {
+    if (editing) {
+      if (!dialogRef.current.open) dialogRef.current.showModal();
+    } else if (dialogRef.current?.open) {
+      dialogRef.current.close();
+    }
+  }, [editing]);
+  useEffect(() => {
+    if (!("serviceWorker" in navigator) || !location.protocol.startsWith("http")) return;
+    navigator.serviceWorker.register("/sw.js").catch(error => {
+      console.error("No se pudo registrar la aplicación sin conexión.", error);
+    });
+  }, []);
+
+  function say(text, error = false) {
+    setMessage({ text, error });
+  }
+
+  function applyRule(name, category) {
+    const cleanName = String(name || "").trim();
+    if (!cleanName || !category) return;
+    setMerchantRules(current => {
+      const match = current.find(rule => normalize(rule.name) === normalize(cleanName));
+      return match
+        ? current.map(rule => rule === match ? { ...rule, name: cleanName, cat: category } : rule)
+        : [...current, { name: cleanName, cat: category }];
+    });
+  }
+
+  function addReviewCard(receipt) {
+    const matchedRule = findRule(merchantRules, receipt.name || "");
+    const suggested = categories.includes(receipt.cat) ? receipt.cat : FALLBACK;
+    const category = matchedRule?.cat || suggested;
+    setReviews(current => [...current, {
+      id: makeId(),
+      name: receipt.name || "",
+      date: receipt.date || today(),
+      total: receipt.total ?? "",
+      cat: category,
+      initialCat: category,
+      catTouched: false,
+      duplicate: false,
+      warning: "",
+      url: receipt.url || "",
+    }]);
+  }
+
+  async function addFiles(fileList) {
+    const files = [...fileList];
+    const available = Math.max(0, MAX_TICKETS - queue.length);
+    if (files.length > available) {
+      say(`Máximo ${MAX_TICKETS} tickets por tanda. Leé estos y después cargás más.`, true);
+    }
+    for (const file of files.slice(0, available)) {
+      try {
+        const blob = await shrinkImage(file);
+        setQueue(current => [...current, { blob, url: URL.createObjectURL(blob) }]);
+      } catch (error) {
+        say(error.message || "No se pudo procesar la imagen.", true);
+      }
+    }
+    const count = Math.min(files.length, available);
+    if (count) say(`${count} foto(s) lista(s). Podés sacar más (máx. ${MAX_TICKETS}) o tocar “Leer”.`);
+  }
+
+  function clearQueue() {
+    queue.forEach(file => URL.revokeObjectURL(file.url));
+    setQueue([]);
+    say("");
+  }
+
+  async function readTickets() {
+    if (!queue.length || reading) return;
+    setReading(true);
+    say(`Leyendo ${queue.length} ticket(s)…`);
+    const batch = queue.slice();
+    try {
+      const parts = [];
+      for (let index = 0; index < batch.length; index += 1) {
+        parts.push({ text: `Imagen ${index + 1}:` });
+        parts.push({ inline_data: { mime_type: "image/jpeg", data: await readFileAsBase64(batch[index].blob) } });
+      }
+      parts.push({
+        text: `Sos un lector de tickets y facturas de Argentina. Te paso ${batch.length} imagen(es); cada una es un ticket distinto. Devolvé SOLO un array JSON con exactamente ${batch.length} objetos, uno por imagen y en el mismo orden. Cada objeto tiene las claves: "comercio" (string), "fecha" (string YYYY-MM-DD, o "" si no se ve), "total" (número con punto decimal, ej 15432.50; el total final a pagar), "categoria" (una de: ${categories.join(", ")}). Los números argentinos usan punto para miles y coma para decimales: convertí bien. Si un dato no se lee, usá "" o 0.`,
+      });
+      const response = await fetch("/api/gemini", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          model,
+          contents: [{ parts }],
+          generationConfig: { responseMimeType: "application/json", temperature: 0 },
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error((data.error && data.error.message) || String(response.status));
+      const responseParts = data.candidates?.[0]?.content?.parts || [];
+      const parsed = JSON.parse(responseParts.map(part => part.text || "").join("").replace(/```json|```/g, "").trim());
+      const receipts = Array.isArray(parsed) ? parsed : [parsed];
+      batch.forEach((file, index) => {
+        const result = receipts[index] || {};
+        addReviewCard({
+          url: file.url,
+          name: result.comercio ? String(result.comercio) : "",
+          date: /^\d{4}-\d{2}-\d{2}$/.test(result.fecha || "") ? result.fecha : today(),
+          total: Number(result.total) > 0 ? Number(result.total) : "",
+          cat: categories.includes(result.categoria) ? result.categoria : FALLBACK,
+        });
+      });
+      setQueue([]);
+      say(receipts.length !== batch.length
+        ? `La IA devolvió ${receipts.length} resultado(s) para ${batch.length} foto(s): revisá todo con cuidado.`
+        : "Listo. Revisá los datos antes de guardar: la IA puede equivocarse.",
+      receipts.length !== batch.length);
+    } catch (error) {
+      say(`No pude leer los tickets. ${error.message || "Probá de nuevo o cargalos a mano."}`, true);
+    } finally {
+      setReading(false);
+    }
+  }
+
+  function updateReview(id, changes) {
+    setReviews(current => current.map(card => card.id === id ? { ...card, ...changes } : card));
+  }
+
+  function removeReview(id) {
+    const removed = reviews.find(card => card.id === id);
+    if (removed?.url) URL.revokeObjectURL(removed.url);
+    setReviews(current => {
+      return current.filter(card => card.id !== id);
+    });
+  }
+
+  function saveReviewCards(cardsToSave, forceIds = new Set()) {
+    const nextItems = [...items];
+    const savedIds = [];
+    const learnedRules = [];
+    let duplicateCount = 0;
+    let invalidCount = 0;
+    let latestMonth = "";
+
+    cardsToSave.forEach(card => {
+      const total = Number.parseFloat(card.total);
+      const name = card.name.trim() || "Sin nombre";
+      if (!(total > 0) || !card.date) {
+        updateReview(card.id, { warning: "Falta la fecha o el total.", duplicate: false });
+        invalidCount += 1;
+        return;
+      }
+      const duplicate = nextItems.some(item =>
+        item.name.trim().toLowerCase() === name.toLowerCase() &&
+        item.date === card.date &&
+        Math.abs(item.total - total) < 0.005,
+      );
+      if (duplicate && !forceIds.has(card.id)) {
+        updateReview(card.id, {
+          warning: "Ya hay un gasto igual (mismo comercio, fecha y total). Tocá “Guardar igual” si es otro.",
+          duplicate: true,
+        });
+        duplicateCount += 1;
+        return;
+      }
+      nextItems.push({ id: makeId(), name, date: card.date, total, cat: card.cat });
+      if (card.catTouched && card.cat !== card.initialCat) learnedRules.push({ name, cat: card.cat });
+      savedIds.push(card.id);
+      latestMonth = card.date.slice(0, 7);
+    });
+
+    if (savedIds.length) {
+      setItems(nextItems);
+      reviews.filter(card => savedIds.includes(card.id) && card.url).forEach(card => URL.revokeObjectURL(card.url));
+      setReviews(current => current.filter(card => !savedIds.includes(card.id)));
+      setMonth(latestMonth);
+      learnedRules.forEach(rule => applyRule(rule.name, rule.cat));
+    }
+    return { saved: savedIds.length, duplicateCount, invalidCount };
+  }
+
+  function saveOneReview(card) {
+    saveReviewCards([card], card.duplicate ? new Set([card.id]) : new Set());
+  }
+
+  function saveAllReviews() {
+    const result = saveReviewCards(reviews);
+    say(
+      `${result.saved} guardado(s)` +
+      (result.duplicateCount ? `, ${result.duplicateCount} posible(s) repetido(s) sin guardar` : "") +
+      (result.invalidCount ? `, ${result.invalidCount} incompleto(s)` : "") +
+      ".",
+      Boolean(result.duplicateCount || result.invalidCount),
+    );
+  }
+
+  function deleteItem(id) {
+    if (!window.confirm("¿Borrar este gasto?")) return;
+    setItems(current => current.filter(item => item.id !== id));
+  }
+
+  function openEdit(item) {
+    setEditing(item);
+    setEditValues({ name: item.name, date: item.date, total: String(item.total), cat: item.cat });
+  }
+
+  function saveEdit(event) {
+    event.preventDefault();
+    const total = Number.parseFloat(editValues.total);
+    if (!(total > 0) || !editValues.date) return;
+    const name = editValues.name.trim() || "Sin nombre";
+    setItems(current => current.map(item => item.id === editing.id
+      ? { ...item, name, date: editValues.date, total, cat: editValues.cat }
+      : item));
+    if (editValues.cat !== editing.cat) applyRule(name, editValues.cat);
+    setMonth(editValues.date.slice(0, 7));
+    setEditing(null);
+  }
+
+  function renameCategory(oldName, newName) {
+    const cleanName = newName.trim();
+    if (!cleanName || categories.some(category => category !== oldName && normalize(category) === normalize(cleanName))) {
+      say("Nombre vacío o repetido.", true);
+      return;
+    }
+    if (cleanName === oldName) return;
+    setCategories(current => current.map(category => category === oldName ? cleanName : category));
+    setItems(current => current.map(item => item.cat === oldName ? { ...item, cat: cleanName } : item));
+    setMerchantRules(current => current.map(rule => rule.cat === oldName ? { ...rule, cat: cleanName } : rule));
+    setBudgets(current => {
+      if (current[oldName] === undefined) return current;
+      const next = { ...current, [cleanName]: current[oldName] };
+      delete next[oldName];
+      return next;
+    });
+    setReviews(current => current.map(card => ({
+      ...card,
+      cat: card.cat === oldName ? cleanName : card.cat,
+      initialCat: card.initialCat === oldName ? cleanName : card.initialCat,
+    })));
+    if (filterCategory === oldName) setFilterCategory(cleanName);
+    setRuleDrafts({});
+  }
+
+  function deleteCategory(category) {
+    if (!window.confirm(`¿Borrar “${category}”? Sus gastos pasan a “${FALLBACK}”.`)) return;
+    setCategories(current => current.filter(value => value !== category));
+    setItems(current => current.map(item => item.cat === category ? { ...item, cat: FALLBACK } : item));
+    setMerchantRules(current => current.map(rule => rule.cat === category ? { ...rule, cat: FALLBACK } : rule));
+    setBudgets(current => {
+      const next = { ...current };
+      delete next[category];
+      return next;
+    });
+    setReviews(current => current.map(card => ({
+      ...card,
+      cat: card.cat === category ? FALLBACK : card.cat,
+      initialCat: card.initialCat === category ? FALLBACK : card.initialCat,
+    })));
+    if (filterCategory === category) setFilterCategory("*");
+  }
+
+  function addCategory(event) {
+    event.preventDefault();
+    const value = newCategory.trim();
+    if (!value || categories.some(category => normalize(category) === normalize(value))) {
+      say("Nombre vacío o repetido.", true);
+      return;
+    }
+    setCategories(current => [...current.filter(category => category !== FALLBACK), value, FALLBACK]);
+    setNewCategory("");
+  }
+
+  function updateRuleCategory(index, category) {
+    setMerchantRules(current => current.map((rule, ruleIndex) => ruleIndex === index ? { ...rule, cat: category } : rule));
+  }
+
+  function saveRuleName(index) {
+    const draft = (ruleDrafts[index] ?? merchantRules[index].name).trim();
+    const repeated = merchantRules.some((rule, ruleIndex) =>
+      ruleIndex !== index && normalize(rule.name) === normalize(draft),
+    );
+    if (!draft || repeated) {
+      say("Comercio vacío o repetido.", true);
+      setRuleDrafts(current => {
+        const next = { ...current };
+        delete next[index];
+        return next;
+      });
+      return;
+    }
+    setMerchantRules(current => current.map((rule, ruleIndex) => ruleIndex === index ? { ...rule, name: draft } : rule));
+    setRuleDrafts(current => {
+      const next = { ...current };
+      delete next[index];
+      return next;
+    });
+  }
+
+  function download(name, content, type) {
+    const url = URL.createObjectURL(new Blob([content], { type }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function exportBackup() {
+    download(
+      `gastos-copia-${today()}.json`,
+      JSON.stringify({
+        version: 2,
+        exportado: new Date().toISOString(),
+        categorias: categories,
+        gastos: items,
+        presupuestos: budgets,
+        reglasComercio: merchantRules,
+      }),
+      "application/json",
+    );
+  }
+
+  async function importBackup(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      const nextCategories = [...categories];
+      (Array.isArray(data.categorias) ? data.categorias : []).forEach(category => {
+        if (typeof category === "string" && category.trim() &&
+          !nextCategories.some(existing => normalize(existing) === normalize(category))) {
+          nextCategories.splice(nextCategories.length - 1, 0, category.trim());
+        }
+      });
+      const incomingItems = (Array.isArray(data.gastos) ? data.gastos : [])
+        .filter(item => item && typeof item.date === "string" && Number(item.total) > 0);
+      incomingItems.forEach(item => {
+        if (item.cat && !nextCategories.includes(item.cat)) nextCategories.splice(nextCategories.length - 1, 0, item.cat);
+      });
+      const existingIds = new Set(items.map(item => item.id));
+      const addedItems = [];
+      incomingItems.forEach(item => {
+        if (item.id && existingIds.has(item.id)) return;
+        addedItems.push({
+          id: item.id ? String(item.id) : makeId(),
+          name: String(item.name || "Sin nombre"),
+          date: item.date,
+          total: Number(item.total),
+          cat: String(item.cat || FALLBACK),
+        });
+      });
+      const nextBudgets = { ...budgets };
+      if (data.presupuestos && typeof data.presupuestos === "object" && !Array.isArray(data.presupuestos)) {
+        Object.entries(data.presupuestos).forEach(([category, value]) => {
+          if (nextCategories.includes(category) && Number(value) > 0) nextBudgets[category] = Number(value);
+        });
+      }
+      const nextRules = [...merchantRules];
+      if (Array.isArray(data.reglasComercio)) {
+        data.reglasComercio.forEach(rule => {
+          if (!rule || typeof rule.name !== "string" || !rule.name.trim() || !nextCategories.includes(rule.cat)) return;
+          const existing = findRule(nextRules, rule.name);
+          if (existing) existing.cat = rule.cat;
+          else nextRules.push({ name: rule.name.trim(), cat: rule.cat });
+        });
+      }
+      setCategories(nextCategories);
+      setItems(current => [...current, ...addedItems]);
+      setBudgets(nextBudgets);
+      setMerchantRules(nextRules);
+      say(`Copia importada: ${addedItems.length} gasto(s) nuevo(s).`);
+    } catch {
+      say("El archivo no es una copia válida.", true);
+    }
+  }
+
+  const months = useMemo(() => {
+    return [...new Set([...items.map(item => item.date.slice(0, 7)), today().slice(0, 7)])].sort().reverse();
+  }, [items]);
+  const selectedMonth = months.includes(month) ? month : months[0];
+  const monthlyItems = useMemo(
+    () => items.filter(item => item.date.slice(0, 7) === selectedMonth),
+    [items, selectedMonth],
+  );
+  const monthlyTotal = monthlyItems.reduce((sum, item) => sum + item.total, 0);
+  const previousTotal = items
+    .filter(item => item.date.slice(0, 7) === previousMonth(selectedMonth))
+    .reduce((sum, item) => sum + item.total, 0);
+  const difference = monthlyTotal - previousTotal;
+  const comparison = difference === 0
+    ? "Igual que el mes anterior"
+    : `${money(Math.abs(difference))}${difference > 0 ? " más" : " menos"} que el mes anterior` +
+      (previousTotal > 0 ? ` (${difference > 0 ? "+" : "−"}${Math.round(Math.abs(difference) / previousTotal * 100)}%)` : "");
+
+  const filteredItems = useMemo(() => {
+    const query = normalize(search);
+    return items
+      .filter(item =>
+        (!query || normalize(item.name).includes(query)) &&
+        (filterCategory === "*" || item.cat === filterCategory) &&
+        (!dateFrom || item.date >= dateFrom) &&
+        (!dateTo || item.date <= dateTo),
+      )
+      .sort((left, right) => right.date.localeCompare(left.date));
+  }, [items, search, filterCategory, dateFrom, dateTo]);
+  const filteredTotal = filteredItems.reduce((sum, item) => sum + item.total, 0);
+  const categoriesByTotal = {};
+  monthlyItems.forEach(item => {
+    categoriesByTotal[item.cat] = (categoriesByTotal[item.cat] || 0) + item.total;
+  });
+  Object.keys(budgets).forEach(category => {
+    if (Number(budgets[category]) > 0 && !Object.hasOwn(categoriesByTotal, category)) categoriesByTotal[category] = 0;
+  });
+  const monthlyCategories = Object.entries(categoriesByTotal).sort((left, right) => right[1] - left[1]);
+  const maxCategoryTotal = Math.max(1, ...monthlyCategories.map(([, total]) => total));
+  const trendByMonth = {};
+  filteredItems.forEach(item => {
+    const key = item.date.slice(0, 7);
+    trendByMonth[key] = (trendByMonth[key] || 0) + item.total;
+  });
+  const trend = Object.entries(trendByMonth).sort((left, right) => left[0].localeCompare(right[0]));
+  const maxTrendTotal = Math.max(1, ...trend.map(([, total]) => total));
+
+  return (
+    <main>
+      <div className="head">
+        <h1>Gastos con tickets</h1>
+        <button className="gear" aria-label="Ajustes" title="Ajustes" onClick={() => setSettingsOpen(open => !open)}>⚙</button>
+      </div>
+
+      {settingsOpen && (
+        <section className="card">
+          <h2>Ajustes</h2>
+          <label htmlFor="s-model" style={{ marginTop: 10 }}>Modelo</label>
+          <input id="s-model" autoComplete="off" value={modelDraft} onChange={event => setModelDraft(event.target.value)} />
+          <p className="empty" style={{ margin: "8px 0" }}>La clave de Gemini se configura en el servidor y no se guarda en este dispositivo.</p>
+          <button onClick={() => {
+            const value = modelDraft.trim() || MODEL_DEFAULT;
+            setModel(value);
+            setModelDraft(value);
+            say("Modelo guardado.");
+          }}>Guardar modelo</button>
+
+          <h3>Categorías</h3>
+          {categories.map(category => (
+            <div className="catrow" key={category}>
+              <input
+                aria-label={`Categoría ${category}`}
+                defaultValue={category}
+                disabled={category === FALLBACK}
+                onBlur={event => renameCategory(category, event.target.value)}
+              />
+              <button
+                className="x"
+                aria-label={`Borrar categoría ${category}`}
+                disabled={category === FALLBACK}
+                onClick={() => deleteCategory(category)}
+              >✕</button>
+            </div>
+          ))}
+          <form className="catrow" onSubmit={addCategory}>
+            <input
+              aria-label="Nueva categoría"
+              placeholder="Nueva categoría"
+              autoComplete="off"
+              value={newCategory}
+              onChange={event => setNewCategory(event.target.value)}
+            />
+            <button type="submit">Agregar</button>
+          </form>
+          <p className="empty" style={{ margin: "4px 0" }}>La IA clasifica usando estas categorías. “Otros” no se puede borrar.</p>
+
+          <h3>Presupuestos mensuales</h3>
+          {categories.filter(category => category !== FALLBACK).map(category => (
+            <div className="setting-row two" key={category}>
+              <label htmlFor={`budget-${category}`}>{category}</label>
+              <input
+                id={`budget-${category}`}
+                type="number"
+                min="0"
+                step="0.01"
+                inputMode="decimal"
+                placeholder="Sin tope"
+                value={budgets[category] || ""}
+                onChange={event => {
+                  const value = Number(event.target.value);
+                  setBudgets(current => {
+                    const next = { ...current };
+                    if (event.target.value.trim() && value > 0) next[category] = value;
+                    else delete next[category];
+                    return next;
+                  });
+                }}
+              />
+            </div>
+          ))}
+          <p className="empty" style={{ margin: "4px 0" }}>La barra avisa al llegar al 80% del tope y cambia de color al superarlo. Dejá vacío para quitar un tope.</p>
+
+          <h3>Categorías por comercio</h3>
+          {merchantRules.map((rule, index) => (
+            <div className="setting-row" key={`${index}-${rule.name}`}>
+              <input
+                aria-label="Comercio de la regla"
+                value={ruleDrafts[index] ?? rule.name}
+                onChange={event => setRuleDrafts(current => ({ ...current, [index]: event.target.value }))}
+                onBlur={() => saveRuleName(index)}
+              />
+              <CategorySelect
+                value={rule.cat}
+                categories={categories}
+                label={`Categoría para ${rule.name}`}
+                onChange={value => updateRuleCategory(index, value)}
+              />
+              <button className="x" aria-label={`Borrar regla de ${rule.name}`} title="Borrar regla" onClick={() => {
+                setMerchantRules(current => current.filter((_, ruleIndex) => ruleIndex !== index));
+                setRuleDrafts({});
+              }}>✕</button>
+            </div>
+          ))}
+          {!merchantRules.length && <div className="empty">No hay reglas guardadas.</div>}
+          <p className="empty" style={{ margin: "4px 0" }}>Al cambiar manualmente la categoría de un gasto, se recuerda para los próximos tickets de ese comercio.</p>
+
+          <h3>Copia de seguridad</h3>
+          <div className="row">
+            <button className="sec" onClick={exportBackup}>Exportar copia</button>
+            <button className="sec" onClick={() => backupInput.current?.click()}>Importar copia</button>
+          </div>
+          <input
+            ref={backupInput}
+            type="file"
+            accept="application/json,.json"
+            hidden
+            onChange={importBackup}
+          />
+          <div className="row" style={{ marginTop: 14 }}>
+            <button className="sec" onClick={() => setSettingsOpen(false)}>Cerrar</button>
+          </div>
+        </section>
+      )}
+
+      <section className="card">
+        <h2>1. Cargá tus tickets</h2>
+        <div className="row">
+          <button onClick={() => cameraInput.current?.click()}>📷 Sacar foto</button>
+          <button className="sec" onClick={() => galleryInput.current?.click()}>🖼 Galería</button>
+          <button className="sec" onClick={() => { addReviewCard({}); say(""); }}>＋ A mano</button>
+        </div>
+        <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden onChange={async event => {
+          await addFiles(event.target.files);
+          event.target.value = "";
+        }} />
+        <input ref={galleryInput} type="file" accept="image/*" multiple hidden onChange={async event => {
+          await addFiles(event.target.files);
+          event.target.value = "";
+        }} />
+        <div className="q">
+          {queue.map((file, index) => (
+            <div className="th" key={file.url}>
+              <img src={file.url} alt={`Ticket ${index + 1}`} />
+              <button className="x" aria-label="Quitar foto" onClick={() => {
+                URL.revokeObjectURL(file.url);
+                setQueue(current => current.filter(item => item !== file));
+              }}>✕</button>
+            </div>
+          ))}
+        </div>
+        <div className="row" style={{ marginTop: 12 }}>
+          <button disabled={!queue.length || reading} onClick={readTickets}>
+            {reading ? "Leyendo…" : queue.length > 1 ? `Leer ${queue.length} tickets` : "Leer ticket"}
+          </button>
+          {queue.length > 0 && <button className="sec" onClick={clearQueue}>Vaciar</button>}
+        </div>
+        <div className={`message${message.error ? " err" : ""}`} role="status">{message.text}</div>
+      </section>
+
+      {reviews.length > 0 && (
+        <section className="card">
+          <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+            <h2 style={{ margin: 0 }}>2. Revisá y guardá</h2>
+            <button onClick={saveAllReviews}>Guardar todos</button>
+          </div>
+          {reviews.map(card => (
+            <div className="rc" key={card.id}>
+              {card.url && <img src={card.url} alt="Ticket" />}
+              <div className="body">
+                <div className="grid">
+                  <div className="full">
+                    <label htmlFor={`review-name-${card.id}`}>Comercio</label>
+                    <input
+                      id={`review-name-${card.id}`}
+                      value={card.name}
+                      placeholder="Comercio"
+                      onChange={event => {
+                        const name = event.target.value;
+                        const rule = findRule(merchantRules, name);
+                        updateReview(card.id, {
+                          name,
+                          ...(rule && !card.catTouched ? { cat: rule.cat, initialCat: rule.cat } : {}),
+                          duplicate: false,
+                          warning: "",
+                        });
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor={`review-date-${card.id}`}>Fecha</label>
+                    <input id={`review-date-${card.id}`} type="date" value={card.date} onChange={event => updateReview(card.id, { date: event.target.value, duplicate: false, warning: "" })} />
+                  </div>
+                  <div>
+                    <label htmlFor={`review-total-${card.id}`}>Total</label>
+                    <input id={`review-total-${card.id}`} type="number" step="0.01" min="0" inputMode="decimal" value={card.total} onChange={event => updateReview(card.id, { total: event.target.value, duplicate: false, warning: "" })} />
+                  </div>
+                  <div className="full">
+                    <label htmlFor={`review-cat-${card.id}`}>Categoría</label>
+                    <CategorySelect
+                      id={`review-cat-${card.id}`}
+                      value={card.cat}
+                      categories={categories}
+                      label={`Categoría del gasto ${card.name}`}
+                      onChange={value => updateReview(card.id, { cat: value, catTouched: true })}
+                    />
+                  </div>
+                  {card.warning && <div className="warn full">{card.warning}</div>}
+                </div>
+                <div className="row" style={{ marginTop: 10 }}>
+                  <button onClick={() => saveOneReview(card)}>{card.duplicate ? "Guardar igual" : "Guardar"}</button>
+                  <button className="sec" onClick={() => removeReview(card.id)}>Descartar</button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+
+      <section className="card">
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <h2 style={{ margin: 0 }}>Resumen</h2>
+          <select aria-label="Mes" style={{ width: "auto" }} value={selectedMonth} onChange={event => setMonth(event.target.value)}>
+            {months.map(value => <option key={value} value={value}>{value}</option>)}
+          </select>
+        </div>
+        <div className="row" style={{ alignItems: "baseline" }}>
+          <div className="big">{money(monthlyTotal)}</div>
+          <div id="comparison">{comparison}</div>
+        </div>
+        {monthlyCategories.map(([category, total]) => {
+          const budget = Number(budgets[category]) || 0;
+          const width = budget ? Math.min(total / budget * 100, 100) : total / maxCategoryTotal * 100;
+          const color = budget && total >= budget ? "bad" : budget && total >= budget * 0.8 ? "warn" : "";
+          return (
+            <div className="bar" key={category}>
+              <div className="n">{category}</div>
+              <div className="t"><div className={`f ${color}`} style={{ width: `${width}%` }} /></div>
+              <div className="v">{budget ? `${money(total)} / ${money(budget)}` : money(total)}</div>
+            </div>
+          );
+        })}
+      </section>
+
+      <section className="card">
+        <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+          <h2 style={{ margin: 0 }}>Gastos</h2>
+          <button className="sec" onClick={() => {
+            const quote = value => `"${String(value).replace(/"/g, '""')}"`;
+            const csv = ["fecha,comercio,categoria,total", ...filteredItems.map(item =>
+              [item.date, quote(item.name), quote(item.cat), item.total].join(","),
+            )].join("\n");
+            download("gastos.csv", `\ufeff${csv}`, "text/csv;charset=utf-8");
+          }}>Exportar CSV</button>
+        </div>
+        <div className="filters">
+          <div>
+            <label htmlFor="filter-name">Comercio</label>
+            <input id="filter-name" placeholder="Buscar comercio" autoComplete="off" value={search} onChange={event => setSearch(event.target.value)} />
+          </div>
+          <div>
+            <label htmlFor="filter-cat">Categoría</label>
+            <select id="filter-cat" value={filterCategory} onChange={event => setFilterCategory(event.target.value)}>
+              <option value="*">Todas las categorías</option>
+              {categories.map(category => <option key={category} value={category}>{category}</option>)}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="filter-from">Desde</label>
+            <input id="filter-from" type="date" value={dateFrom} onChange={event => setDateFrom(event.target.value)} />
+          </div>
+          <div>
+            <label htmlFor="filter-to">Hasta</label>
+            <input id="filter-to" type="date" value={dateTo} onChange={event => setDateTo(event.target.value)} />
+          </div>
+        </div>
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <strong>{filteredItems.length} gasto(s) · {money(filteredTotal)}</strong>
+          <button className="sec" onClick={() => {
+            setSearch("");
+            setFilterCategory("*");
+            setDateFrom("");
+            setDateTo("");
+          }}>Limpiar filtros</button>
+        </div>
+        <h3 style={{ marginTop: 14 }}>Gasto mes a mes</h3>
+        <div className="trend" aria-label="Gráfico de gasto mensual">
+          {trend.map(([trendMonth, total]) => (
+            <div className="trend-item" key={trendMonth} title={`${trendMonth}: ${money(total)}`}>
+              <div className="trend-value">{money(total)}</div>
+              <div className="trend-track">
+                <div className="trend-fill" style={{ height: `${total / maxTrendTotal * 100}%` }} />
+              </div>
+              <div>{trendMonth}</div>
+            </div>
+          ))}
+        </div>
+        <div className="tw">
+          <table>
+            <thead>
+              <tr><th>Fecha</th><th>Comercio</th><th>Categoría</th><th className="r">Total</th><th /></tr>
+            </thead>
+            <tbody>
+              {filteredItems.map(item => (
+                <tr key={item.id}>
+                  <td>{item.date}</td>
+                  <td>{item.name}</td>
+                  <td>{item.cat}</td>
+                  <td className="r">{money(item.total)}</td>
+                  <td>
+                    <button className="sec" style={{ padding: "2px 8px" }} title="Editar" aria-label="Editar gasto" onClick={() => openEdit(item)}>✎</button>
+                    <button className="x" title="Borrar" aria-label="Borrar gasto" onClick={() => deleteItem(item.id)}>✕</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {!filteredItems.length && <div className="empty">No hay gastos que coincidan con los filtros.</div>}
+      </section>
+
+      <dialog ref={dialogRef} onCancel={event => { event.preventDefault(); setEditing(null); }}>
+        <form onSubmit={saveEdit}>
+          <h2>Editar gasto</h2>
+          {editValues && (
+            <div className="grid">
+              <div className="full">
+                <label htmlFor="e-name">Comercio</label>
+                <input id="e-name" value={editValues.name} onChange={event => setEditValues(current => ({ ...current, name: event.target.value }))} />
+              </div>
+              <div>
+                <label htmlFor="e-date">Fecha</label>
+                <input id="e-date" type="date" value={editValues.date} onChange={event => setEditValues(current => ({ ...current, date: event.target.value }))} />
+              </div>
+              <div>
+                <label htmlFor="e-total">Total</label>
+                <input id="e-total" type="number" step="0.01" min="0" inputMode="decimal" value={editValues.total} onChange={event => setEditValues(current => ({ ...current, total: event.target.value }))} />
+              </div>
+              <div className="full">
+                <label htmlFor="e-cat">Categoría</label>
+                <CategorySelect
+                  id="e-cat"
+                  value={editValues.cat}
+                  categories={categories}
+                  label="Categoría"
+                  onChange={value => setEditValues(current => ({ ...current, cat: value }))}
+                />
+              </div>
+            </div>
+          )}
+          <div className="row" style={{ marginTop: 12 }}>
+            <button type="submit">Guardar cambios</button>
+            <button type="button" className="sec" onClick={() => setEditing(null)}>Cancelar</button>
+          </div>
+        </form>
+      </dialog>
+    </main>
+  );
+}
+
+export default App;

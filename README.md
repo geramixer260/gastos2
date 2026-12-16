@@ -1,9 +1,16 @@
 # Gastos con tickets
 
-App web estática con una función serverless de Vercel para consultar Gemini.
+App React construida con Vite y una función serverless de Vercel para consultar Gemini.
+
+## Desarrollo
+1. Instalá las dependencias con `npm install`.
+2. Iniciá la interfaz con `npm run dev`.
+3. Generá la versión de producción con `npm run build` (Vite crea `dist/`).
+
+La ruta `/api/gemini` es una función serverless de Vercel. Para probarla localmente, usá `vercel dev` con la variable `GEMINI_API_KEY` configurada.
 
 ## Subir a Vercel
-1. Importá el repositorio en Vercel.
+1. Importá el repositorio en Vercel; detecta Vite y publica la salida de producción.
 2. En **Settings → Environment Variables**, agregá `GEMINI_API_KEY` con una clave nueva de Google AI Studio.
 3. Volvé a desplegar el proyecto.
 
