@@ -7,7 +7,7 @@ Carpeta lista para subir a Vercel (o Netlify, GitHub Pages). No necesita servido
 2. Deploy. Listo.
 
 ## Usar
-1. Abrí la página, tocá ⚙ y pegá tu clave de https://aistudio.google.com/apikey.
+1. Abrí la página: ya trae la clave y el modelo (gemini-3.5-flash-lite) integrados. En ⚙ podés usar otra clave u otro modelo.
 2. Sacá fotos (📷) o elegí varias de la galería (🖼). Hasta 6 por tanda, se leen en 1 sola solicitud.
 3. Revisá cada ticket y guardá.
 
@@ -19,3 +19,6 @@ Carpeta lista para subir a Vercel (o Netlify, GitHub Pages). No necesita servido
 ## Notas
 - Clave y gastos se guardan en cada dispositivo. Usá ⚙ → Exportar copia para respaldar o pasar a otro teléfono.
 - Si el modelo por defecto da error, cambiá el nombre en ⚙ Ajustes.
+
+## Importante sobre la clave
+La clave está escrita dentro de `index.html`. Cualquiera que abra la página publicada puede verla. Usala solo si el link es privado (Vercel: Settings → Deployment Protection) o no lo compartís. Si se filtra, borrala y creá otra en aistudio.google.com/apikey.
