@@ -168,6 +168,7 @@ function App() {
   const [audioProcessing, setAudioProcessing] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
   const [newCategory, setNewCategory] = useState("");
   const [ruleDrafts, setRuleDrafts] = useState({});
   const [month, setMonth] = useState(today().slice(0, 7));
@@ -180,6 +181,7 @@ function App() {
   const [editValues, setEditValues] = useState(null);
   const cameraInput = useRef(null);
   const directCameraInput = useRef(null);
+  const scannerGalleryInput = useRef(null);
   const audioRecorder = useRef(null);
   const audioStream = useRef(null);
   const audioChunks = useRef([]);
@@ -190,6 +192,7 @@ function App() {
   const galleryInput = useRef(null);
   const backupInput = useRef(null);
   const dialogRef = useRef(null);
+  const scannerDialogRef = useRef(null);
 
   useEffect(() => {
     if (!writeStored(STORAGE.items, items)) setMessage({ text: "No se pudieron guardar los gastos en este navegador.", error: true });
@@ -220,6 +223,13 @@ function App() {
       dialogRef.current.close();
     }
   }, [editing]);
+  useEffect(() => {
+    if (scannerOpen) {
+      if (!scannerDialogRef.current.open) scannerDialogRef.current.showModal();
+    } else if (scannerDialogRef.current?.open) {
+      scannerDialogRef.current.close();
+    }
+  }, [scannerOpen]);
   useEffect(() => {
     if (!("serviceWorker" in navigator) || !location.protocol.startsWith("http")) return;
     navigator.serviceWorker.register("/sw.js").catch(error => {
@@ -401,7 +411,7 @@ function App() {
 
   async function addFiles(fileList, verifyImmediately = false) {
     const files = [...fileList];
-    const available = verifyImmediately ? files.length : Math.max(0, MAX_TICKETS - queue.length);
+    const available = verifyImmediately ? MAX_TICKETS : Math.max(0, MAX_TICKETS - queue.length);
     if (files.length > available) {
       say(`Máximo ${MAX_TICKETS} tickets por tanda. Leé estos y después cargás más.`, true);
     }
@@ -1444,6 +1454,62 @@ function App() {
         </>
       )}
 
+      <dialog
+        ref={scannerDialogRef}
+        className="scanner-dialog"
+        aria-labelledby="scanner-title"
+        onCancel={event => {
+          event.preventDefault();
+          setScannerOpen(false);
+        }}
+        onMouseDown={event => {
+          if (event.target === event.currentTarget) setScannerOpen(false);
+        }}
+      >
+        <div className="scanner-content">
+          <div className="scanner-heading">
+            <h2 id="scanner-title">Escanear comprobante</h2>
+            <button type="button" className="icon-button scanner-close" aria-label="Cerrar escáner" onClick={() => setScannerOpen(false)}>×</button>
+          </div>
+          <div className="scanner-camera-stage">
+            <svg viewBox="0 0 32 32" aria-hidden="true">
+              <path d="M5 10h5l2-3h8l2 3h5v15H5z" />
+              <circle cx="16" cy="17" r="5" />
+            </svg>
+            <p>La cámara se abrirá al tocar “Tomar foto”. Si no inicia, podés elegir una imagen de la galería.</p>
+          </div>
+          <p className="scanner-hint">Encuadrá el comprobante completo o elegí hasta {MAX_TICKETS} fotos.</p>
+          <div className="scanner-actions">
+            <button type="button" className="primary-button" disabled={reading} onClick={() => directCameraInput.current?.click()}>
+              <span aria-hidden="true">▣</span> Tomar foto
+            </button>
+            <button type="button" className="sec" onClick={() => scannerGalleryInput.current?.click()}>
+              <span aria-hidden="true">▧</span> Galería
+            </button>
+            <button type="button" className="sec" onClick={() => {
+              setActiveTab("tickets");
+              setScannerOpen(false);
+              addReviewCard({ source: "manual" });
+              say("");
+            }}>
+              <span aria-hidden="true">✎</span> Carga manual
+            </button>
+            <button
+              type="button"
+              className="sec"
+              disabled={!queue.length || reading}
+              onClick={() => {
+                setActiveTab("tickets");
+                setScannerOpen(false);
+                readTickets();
+              }}
+            >
+              <span aria-hidden="true">↗</span> {queue.length ? `Leer ${queue.length} foto(s) listas` : "Leer fotos listas"}
+            </button>
+          </div>
+        </div>
+      </dialog>
+
       <nav className="bottom-nav" aria-label="Navegacion principal">
         <button
           type="button"
@@ -1462,10 +1528,7 @@ function App() {
           className="nav-button"
           aria-label="Escanear ticket"
           disabled={reading || audioStarting || audioRecording || audioProcessing}
-          onClick={() => {
-            setActiveTab("tickets");
-            directCameraInput.current?.click();
-          }}
+          onClick={() => setScannerOpen(true)}
         >
           <span className="nav-icon nav-icon-main" aria-hidden="true">
             <svg viewBox="0 0 24 24"><path d="M4 7h3l1.5-2h7L17 7h3v12H4zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z" /></svg>
@@ -1492,7 +1555,19 @@ function App() {
       </nav>
 
       <input ref={directCameraInput} type="file" accept="image/*" capture="environment" hidden onChange={async event => {
-        await addFiles(event.target.files, true);
+        if (event.target.files?.length) {
+          setScannerOpen(false);
+          setActiveTab("tickets");
+          await addFiles(event.target.files, true);
+        }
+        event.target.value = "";
+      }} />
+      <input ref={scannerGalleryInput} type="file" accept="image/*" multiple hidden onChange={async event => {
+        if (event.target.files?.length) {
+          setScannerOpen(false);
+          setActiveTab("tickets");
+          await addFiles(event.target.files, true);
+        }
         event.target.value = "";
       }} />
 
