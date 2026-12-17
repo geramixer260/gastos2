@@ -15,6 +15,7 @@ const DEFAULT_CATEGORIES = [
 const FALLBACK = "Otros";
 const MODEL_DEFAULT = "gemini-3.5-flash-lite";
 const MAX_TICKETS = 6;
+const MAX_AUDIO_SECONDS = 60;
 const STORAGE = {
   model: "gastos-tickets-gmodel2",
   categories: "gastos-tickets-cats",
@@ -134,6 +135,9 @@ function App() {
   const [reviews, setReviews] = useState([]);
   const [message, setMessage] = useState({ text: "", error: false });
   const [reading, setReading] = useState(false);
+  const [audioRecording, setAudioRecording] = useState(false);
+  const [audioProcessing, setAudioProcessing] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [newCategory, setNewCategory] = useState("");
   const [ruleDrafts, setRuleDrafts] = useState({});
@@ -147,6 +151,12 @@ function App() {
   const [editValues, setEditValues] = useState(null);
   const cameraInput = useRef(null);
   const directCameraInput = useRef(null);
+  const audioRecorder = useRef(null);
+  const audioStream = useRef(null);
+  const audioChunks = useRef([]);
+  const discardAudio = useRef(false);
+  const recordingInterval = useRef(null);
+  const recordingTimeout = useRef(null);
   const galleryInput = useRef(null);
   const backupInput = useRef(null);
   const dialogRef = useRef(null);
@@ -183,9 +193,134 @@ function App() {
       console.error("No se pudo registrar la aplicación sin conexión.", error);
     });
   }, []);
+  useEffect(() => () => {
+    discardAudio.current = true;
+    clearInterval(recordingInterval.current);
+    clearTimeout(recordingTimeout.current);
+    if (audioRecorder.current?.state !== "inactive") audioRecorder.current?.stop();
+    audioStream.current?.getTracks().forEach(track => track.stop());
+  }, []);
 
   function say(text, error = false) {
     setMessage({ text, error });
+  }
+
+  async function processAudio(blob) {
+    setAudioProcessing(true);
+    say("Enviando el audio a la IA…");
+    try {
+      const response = await fetch("/api/gemini", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          model,
+          contents: [{
+            parts: [
+              { text: `Escuchá este audio en español y registrá el gasto que describe. Devolvé SOLO un objeto JSON con las claves "comercio" (string; si no se entiende, "Sin identificar"), "fecha" (YYYY-MM-DD; si no se menciona, usá hoy: ${today()}), "total" (número en pesos argentinos, sin separadores de miles; si no se entiende, 0) y "categoria" (una de: ${categories.join(", ")}). Interpretá correctamente importes dichos en palabras y fechas relativas con respecto a hoy. No inventes un importe. Si la categoría no está clara, usá "Otros".` },
+              { inline_data: { mime_type: blob.type || "audio/webm", data: await readFileAsBase64(blob) } },
+            ],
+          }],
+          generationConfig: { responseMimeType: "application/json", temperature: 0 },
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error((data.error && data.error.message) || String(response.status));
+      const responseParts = data.candidates?.[0]?.content?.parts || [];
+      const result = JSON.parse(responseParts.map(part => part.text || "").join("").replace(/```json|```/g, "").trim());
+      const receipt = Array.isArray(result) ? result[0] || {} : result;
+      addReviewCard({
+        source: "audio",
+        name: receipt.comercio ? String(receipt.comercio) : "",
+        date: /^\d{4}-\d{2}-\d{2}$/.test(receipt.fecha || "") ? receipt.fecha : today(),
+        total: Number(receipt.total) > 0 ? Number(receipt.total) : "",
+        cat: categories.includes(receipt.categoria) ? receipt.categoria : FALLBACK,
+      });
+      setActiveTab("tickets");
+      say("Listo. Revisá los datos del gasto antes de guardarlo.");
+    } catch (error) {
+      say(`No pude interpretar el audio. ${error.message || "Probá de nuevo o cargá el gasto a mano."}`, true);
+    } finally {
+      setAudioProcessing(false);
+    }
+  }
+
+  async function startAudioRecording() {
+    if (audioRecording || audioProcessing || reading) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      say("Este navegador no permite grabar audio. Probá desde un navegador compatible con HTTPS.", true);
+      return;
+    }
+
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = typeof MediaRecorder.isTypeSupported === "function"
+        ? ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find(type => MediaRecorder.isTypeSupported(type))
+        : "";
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      audioStream.current = stream;
+      audioRecorder.current = recorder;
+      audioChunks.current = [];
+      discardAudio.current = false;
+      setRecordingSeconds(0);
+      recorder.ondataavailable = event => {
+        if (event.data.size) audioChunks.current.push(event.data);
+      };
+      recorder.onerror = () => {
+        discardAudio.current = true;
+        setAudioRecording(false);
+        say("Ocurrió un error al grabar el audio.", true);
+        if (recorder.state !== "inactive") recorder.stop();
+      };
+      recorder.onstop = async () => {
+        const chunks = audioChunks.current;
+        const audioType = recorder.mimeType || mimeType || "audio/webm";
+        const shouldDiscard = discardAudio.current;
+        clearInterval(recordingInterval.current);
+        clearTimeout(recordingTimeout.current);
+        audioRecorder.current = null;
+        audioStream.current?.getTracks().forEach(track => track.stop());
+        audioStream.current = null;
+        if (shouldDiscard) return;
+        setAudioRecording(false);
+        const blob = new Blob(chunks, { type: audioType });
+        if (!blob.size) {
+          say("La grabación quedó vacía. Intentá nuevamente.", true);
+          return;
+        }
+        await processAudio(blob);
+      };
+      recorder.start(250);
+      setAudioRecording(true);
+      say("Grabando… Hablá del comercio, el importe y, si querés, la fecha.");
+      recordingInterval.current = setInterval(() => setRecordingSeconds(seconds => seconds + 1), 1000);
+      recordingTimeout.current = setTimeout(() => {
+        if (recorder.state === "recording") {
+          setRecordingSeconds(MAX_AUDIO_SECONDS);
+          say("Se alcanzó el máximo de 60 segundos. Analizando el audio…");
+          recorder.stop();
+        }
+      }, MAX_AUDIO_SECONDS * 1000);
+    } catch (error) {
+      stream?.getTracks().forEach(track => track.stop());
+      const message = error.name === "NotAllowedError"
+        ? "No se otorgó permiso para usar el micrófono."
+        : `No se pudo iniciar la grabación. ${error.message || ""}`.trim();
+      say(message, true);
+    }
+  }
+
+  function stopAudioRecording(discard = false) {
+    const recorder = audioRecorder.current;
+    if (!recorder || recorder.state === "inactive") return;
+    discardAudio.current = discard;
+    if (discard) {
+      setAudioRecording(false);
+      say("Grabación cancelada.");
+    } else {
+      say("Analizando el audio…");
+    }
+    recorder.stop();
   }
 
   function applyRule(name, category) {
