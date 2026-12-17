@@ -74,6 +74,7 @@ function App() {
   const [audioProcessing, setAudioProcessing] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState("budgets");
   const [scannerOpen, setScannerOpen] = useState(false);
   const [newCategory, setNewCategory] = useState("");
   const [ruleDrafts, setRuleDrafts] = useState({});
@@ -1090,146 +1091,232 @@ function App() {
         <div className="settings-backdrop" onMouseDown={event => {
           if (event.target === event.currentTarget) setSettingsOpen(false);
         }}>
-        <section className="card settings-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-          <div className="settings-heading">
-            <div>
-              <p className="eyebrow">PERSONALIZÁ TU EXPERIENCIA</p>
+          <section className="card settings-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+            <div className="settings-heading">
               <h2 id="settings-title">Ajustes</h2>
-            </div>
-            <button className="icon-button" aria-label="Cerrar ajustes" onClick={() => setSettingsOpen(false)}>×</button>
-          </div>
-          <label htmlFor="s-model" style={{ marginTop: 10 }}>Modelo</label>
-          <input id="s-model" autoComplete="off" value={modelDraft} onChange={event => setModelDraft(event.target.value)} />
-          <p className="empty" style={{ margin: "8px 0" }}>La clave de Gemini se configura en el servidor y no se guarda en este dispositivo.</p>
-          <button onClick={() => {
-            const value = modelDraft.trim() || MODEL_DEFAULT;
-            setModel(value);
-            setModelDraft(value);
-            say("Modelo guardado.");
-          }}>Guardar modelo</button>
-
-          <h3>Categorías</h3>
-          {categories.map(category => (
-            <div className="catrow" key={category}>
-              <input
-                aria-label={`Categoría ${category}`}
-                defaultValue={category}
-                disabled={category === FALLBACK}
-                onBlur={event => renameCategory(category, event.target.value)}
-              />
               <button
-                className="x"
-                aria-label={`Borrar categoría ${category}`}
-                disabled={category === FALLBACK}
-                onClick={() => deleteCategory(category)}
-              >✕</button>
+                type="button"
+                className="icon-button settings-close"
+                aria-label="Cerrar ajustes"
+                onClick={() => setSettingsOpen(false)}
+              >×</button>
             </div>
-          ))}
-          <form className="catrow" onSubmit={addCategory}>
-            <input
-              aria-label="Nueva categoría"
-              placeholder="Nueva categoría"
-              autoComplete="off"
-              value={newCategory}
-              onChange={event => setNewCategory(event.target.value)}
-            />
-            <button type="submit">Agregar</button>
-          </form>
-          <p className="empty" style={{ margin: "4px 0" }}>La IA clasifica usando estas categorías. “Otros” no se puede borrar.</p>
-
-          <h3>Presupuestos mensuales</h3>
-          {categories.filter(category => category !== FALLBACK).map(category => (
-            <div className="setting-row two" key={category}>
-              <label htmlFor={`budget-${category}`}>{category}</label>
-              <input
-                id={`budget-${category}`}
-                type="number"
-                min="0"
-                step="0.01"
-                inputMode="decimal"
-                placeholder="Sin tope"
-                value={budgets[category] || ""}
-                onChange={event => {
-                  const value = Number(event.target.value);
-                  setBudgets(current => {
-                    const next = { ...current };
-                    if (event.target.value.trim() && value > 0) next[category] = value;
-                    else delete next[category];
-                    return next;
-                  });
-                }}
-              />
-            </div>
-          ))}
-          <p className="empty" style={{ margin: "4px 0" }}>La barra avisa al llegar al 80% del tope y cambia de color al superarlo. Dejá vacío para quitar un tope.</p>
-
-          <h3>Categorías por comercio</h3>
-          {merchantRules.map((rule, index) => (
-            <div className="setting-row" key={`${index}-${rule.name}`}>
-              <input
-                aria-label="Comercio de la regla"
-                value={ruleDrafts[index] ?? rule.name}
-                onChange={event => setRuleDrafts(current => ({ ...current, [index]: event.target.value }))}
-                onBlur={() => saveRuleName(index)}
-              />
-              <CategorySelect
-                value={rule.cat}
-                categories={categories}
-                label={`Categoría para ${rule.name}`}
-                onChange={value => updateRuleCategory(index, value)}
-              />
-              <button className="x" aria-label={`Borrar regla de ${rule.name}`} title="Borrar regla" onClick={() => {
-                setMerchantRules(current => current.filter((_, ruleIndex) => ruleIndex !== index));
-                setRuleDrafts({});
-              }}>✕</button>
-            </div>
-          ))}
-          {!merchantRules.length && <div className="empty">No hay reglas guardadas.</div>}
-          <p className="empty" style={{ margin: "4px 0" }}>Al cambiar manualmente la categoría de un gasto, se recuerda para los próximos tickets de ese comercio.</p>
-
-          <h3>Compradores identificados por CUIT</h3>
-          {Object.entries(buyerNames).length ? (
-            Object.entries(buyerNames).map(([cuit, name]) => (
-              <div className="setting-row buyer-name-row" key={cuit}>
-                <strong>{formatCuit(cuit)}</strong>
-                <input
-                  aria-label={`Nombre asociado al CUIT ${formatCuit(cuit)}`}
-                  value={name}
-                  onChange={event => setBuyerNames(current => ({ ...current, [cuit]: event.target.value }))}
-                />
+            <div className="settings-tabs" role="tablist" aria-label="Secciones de ajustes">
+              {[
+                ["budgets", "Presupuestos"],
+                ["categories", "Categorías"],
+                ["rules", "Reglas"],
+                ["model", "Modelo de IA"],
+                ["backups", "Copias"],
+              ].map(([tab, label]) => (
                 <button
-                  className="x"
-                  aria-label={`Quitar nombre del CUIT ${formatCuit(cuit)}`}
-                  title="Quitar asociación"
-                  onClick={() => setBuyerNames(current => {
-                    const next = { ...current };
-                    delete next[cuit];
-                    return next;
-                  })}
-                >✕</button>
-              </div>
-            ))
-          ) : (
-            <p className="empty">Los CUIT de compradores se guardan acá cuando confirmás un comprobante.</p>
-          )}
-          <p className="empty" style={{ margin: "4px 0" }}>La asociación se guarda en este dispositivo y también se incluye en las copias de seguridad.</p>
+                  type="button"
+                  key={tab}
+                  id={`settings-tab-${tab}`}
+                  className={`settings-tab${settingsTab === tab ? " active" : ""}`}
+                  role="tab"
+                  aria-selected={settingsTab === tab}
+                  aria-controls={`settings-panel-${tab}`}
+                  onClick={() => setSettingsTab(tab)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
 
-          <h3>Copia de seguridad</h3>
-          <div className="row">
-            <button className="sec" onClick={exportBackup}>Exportar copia</button>
-            <button className="sec" onClick={() => backupInput.current?.click()}>Importar copia</button>
-          </div>
-          <input
-            ref={backupInput}
-            type="file"
-            accept="application/json,.json"
-            hidden
-            onChange={importBackup}
-          />
-          <div className="row" style={{ marginTop: 14 }}>
-            <button className="sec" onClick={() => setSettingsOpen(false)}>Cerrar</button>
-          </div>
-        </section>
+            <div
+              className="settings-panel"
+              id={`settings-panel-${settingsTab}`}
+              role="tabpanel"
+              aria-labelledby={`settings-tab-${settingsTab}`}
+              key={settingsTab}
+            >
+              {settingsTab === "budgets" && (
+                <>
+                  <p className="settings-description">
+                    Definí un límite mensual por categoría. Dejalo vacío o en cero para quitarlo.
+                  </p>
+                  <div className="settings-budget-list">
+                    {categories.map(category => (
+                      <div className="settings-budget-row" key={category}>
+                        <label htmlFor={`budget-${category}`}>{category}</label>
+                        <input
+                          id={`budget-${category}`}
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          inputMode="decimal"
+                          placeholder="Sin límite"
+                          value={budgets[category] || ""}
+                          onChange={event => {
+                            const value = Number(event.target.value);
+                            setBudgets(current => {
+                              const next = { ...current };
+                              if (event.target.value.trim() && value > 0) next[category] = value;
+                              else delete next[category];
+                              return next;
+                            });
+                          }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <button type="button" className="settings-save" onClick={() => say("Presupuestos guardados.")}>
+                    Guardar presupuestos
+                  </button>
+                </>
+              )}
+
+              {settingsTab === "categories" && (
+                <div className="settings-content-section">
+                  <p className="settings-description">
+                    Personalizá las categorías que usás para organizar tus gastos.
+                  </p>
+                  {categories.map(category => (
+                    <div className="catrow" key={category}>
+                      <input
+                        aria-label={`Categoría ${category}`}
+                        defaultValue={category}
+                        disabled={category === FALLBACK}
+                        onBlur={event => renameCategory(category, event.target.value)}
+                      />
+                      <button
+                        className="x"
+                        aria-label={`Borrar categoría ${category}`}
+                        disabled={category === FALLBACK}
+                        onClick={() => deleteCategory(category)}
+                      >✕</button>
+                    </div>
+                  ))}
+                  <form className="catrow settings-add-row" onSubmit={addCategory}>
+                    <input
+                      aria-label="Nueva categoría"
+                      placeholder="Nueva categoría"
+                      autoComplete="off"
+                      value={newCategory}
+                      onChange={event => setNewCategory(event.target.value)}
+                    />
+                    <button type="submit">Agregar categoría</button>
+                  </form>
+                  <p className="empty">La IA clasifica usando estas categorías. “Otros” no se puede borrar.</p>
+                </div>
+              )}
+
+              {settingsTab === "rules" && (
+                <div className="settings-content-section">
+                  <p className="settings-description">
+                    Definí categorías automáticas para comercios y revisá los compradores reconocidos.
+                  </p>
+                  <h3>Categorías por comercio</h3>
+                  {merchantRules.map((rule, index) => (
+                    <div className="setting-row" key={`${index}-${rule.name}`}>
+                      <input
+                        aria-label="Comercio de la regla"
+                        value={ruleDrafts[index] ?? rule.name}
+                        onChange={event => setRuleDrafts(current => ({ ...current, [index]: event.target.value }))}
+                        onBlur={() => saveRuleName(index)}
+                      />
+                      <CategorySelect
+                        value={rule.cat}
+                        categories={categories}
+                        label={`Categoría para ${rule.name}`}
+                        onChange={value => updateRuleCategory(index, value)}
+                      />
+                      <button
+                        className="x"
+                        aria-label={`Borrar regla de ${rule.name}`}
+                        title="Borrar regla"
+                        onClick={() => {
+                          setMerchantRules(current => current.filter((_, ruleIndex) => ruleIndex !== index));
+                          setRuleDrafts({});
+                        }}
+                      >✕</button>
+                    </div>
+                  ))}
+                  {!merchantRules.length && <div className="empty">No hay reglas guardadas.</div>}
+                  <p className="empty">Al cambiar manualmente la categoría de un gasto, se recuerda para próximos tickets.</p>
+
+                  <h3>Compradores identificados por CUIT</h3>
+                  {Object.entries(buyerNames).length ? (
+                    Object.entries(buyerNames).map(([cuit, name]) => (
+                      <div className="setting-row buyer-name-row" key={cuit}>
+                        <strong>{formatCuit(cuit)}</strong>
+                        <input
+                          aria-label={`Nombre asociado al CUIT ${formatCuit(cuit)}`}
+                          value={name}
+                          onChange={event => setBuyerNames(current => ({ ...current, [cuit]: event.target.value }))}
+                        />
+                        <button
+                          className="x"
+                          aria-label={`Quitar nombre del CUIT ${formatCuit(cuit)}`}
+                          title="Quitar asociación"
+                          onClick={() => setBuyerNames(current => {
+                            const next = { ...current };
+                            delete next[cuit];
+                            return next;
+                          })}
+                        >✕</button>
+                      </div>
+                    ))
+                  ) : (
+                    <p className="empty">Los CUIT de compradores se guardan acá al confirmar un comprobante.</p>
+                  )}
+                  <p className="empty">Estas asociaciones también se incluyen en las copias de seguridad.</p>
+                </div>
+              )}
+
+              {settingsTab === "model" && (
+                <div className="settings-content-section">
+                  <p className="settings-description">
+                    Configurá el modelo de IA que procesa tickets y gastos por voz.
+                  </p>
+                  <label htmlFor="s-model">Modelo de Gemini</label>
+                  <input
+                    id="s-model"
+                    autoComplete="off"
+                    value={modelDraft}
+                    onChange={event => setModelDraft(event.target.value)}
+                  />
+                  <p className="empty">
+                    La clave de Gemini se configura en el servidor y no se guarda en este dispositivo.
+                  </p>
+                  <button
+                    type="button"
+                    className="settings-save"
+                    onClick={() => {
+                      const value = modelDraft.trim() || MODEL_DEFAULT;
+                      setModel(value);
+                      setModelDraft(value);
+                      say("Modelo guardado.");
+                    }}
+                  >
+                    Guardar modelo
+                  </button>
+                </div>
+              )}
+
+              {settingsTab === "backups" && (
+                <div className="settings-content-section">
+                  <p className="settings-description">
+                    Exportá tus datos para guardarlos o importá una copia anterior.
+                  </p>
+                  <div className="settings-backup-actions">
+                    <button type="button" className="sec" onClick={exportBackup}>Exportar copia</button>
+                    <button type="button" className="sec" onClick={() => backupInput.current?.click()}>
+                      Importar copia
+                    </button>
+                  </div>
+                  <input
+                    ref={backupInput}
+                    type="file"
+                    accept="application/json,.json"
+                    hidden
+                    onChange={importBackup}
+                  />
+                </div>
+              )}
+            </div>
+          </section>
         </div>
       )}
 
@@ -1571,9 +1658,9 @@ function App() {
                   </div>
                   <button className="text-button" onClick={() => setSettingsOpen(true)}>Gestionar</button>
                 </div>
-                {categories.filter(category => category !== FALLBACK && Number(budgets[category]) > 0).length ? (
+                {categories.filter(category => Number(budgets[category]) > 0).length ? (
                   <div className="budget-list">
-                    {categories.filter(category => category !== FALLBACK && Number(budgets[category]) > 0).map((category, index) => {
+                    {categories.filter(category => Number(budgets[category]) > 0).map((category, index) => {
                       const spent = categoriesByTotal[category] || 0;
                       const limit = Number(budgets[category]);
                       const progress = spent / limit;
