@@ -346,6 +346,11 @@ label { color: #514762; font-size: .82rem; font-weight: 700; }
 .rc { align-items: flex-start; border-color: #eae4f1; border-radius: 16px; background: #fff; }
 .rc > img { border-radius: 10px; }
 .invoice-type { background: #f3efff; color: #5f5670; }
+.buyer-review { padding: 12px; border: 1px solid #e8e0f6; border-radius: 12px; background: #faf8ff; }
+.buyer-review > strong { display: block; margin-bottom: 3px; font-size: .9rem; }
+.buyer-review p { margin: 4px 0 8px; color: var(--mut); font-size: .78rem; }
+.buyer-review p.warn { color: var(--warn); }
+.buyer-name-row { grid-template-columns: 140px minmax(0, 1fr) auto; }
 .recording-status { display: inline-flex; margin: 17px 0 0; padding: 7px 12px; border-radius: 10px; background: #fce4eb; color: #912449; font-variant-numeric: tabular-nums; }
 .audio-card { max-width: 720px; margin: 28px auto; padding: 30px !important; }
 .audio-mark { display: grid; width: 58px; height: 58px; margin-bottom: 18px; place-items: center; border-radius: 17px; background: var(--ac); color: #fff; font-size: 1.8rem; }
@@ -417,6 +422,8 @@ dialog::backdrop { background: rgba(36, 23, 59, .45); }
   .audio-card { margin-top: 18px; padding: 20px !important; }
   .settings-backdrop { align-items: end; padding: 0; }
   .settings-card { max-height: 90vh; border-radius: 22px 22px 0 0 !important; }
+  .buyer-name-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .buyer-name-row strong { grid-column: 1 / -1; }
   .rc { flex-direction: column; }
   .rc > img { width: 76px; height: 92px; }
   .rc .grid { grid-template-columns: 1fr; }

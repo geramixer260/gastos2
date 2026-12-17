@@ -22,6 +22,7 @@ const STORAGE = {
   items: "gastos-tickets-v1",
   budgets: "gastos-tickets-budgets",
   rules: "gastos-tickets-merchant-rules",
+  buyerNames: "gastos-tickets-buyer-cuits",
 };
 
 function readStored(key, fallback) {
@@ -58,13 +59,38 @@ function initialRules() {
   return Array.isArray(stored) ? stored.filter(rule => rule && typeof rule.name === "string" && typeof rule.cat === "string") : [];
 }
 
+function initialBuyerNames() {
+  const stored = readStored(STORAGE.buyerNames, {});
+  if (!stored || typeof stored !== "object" || Array.isArray(stored)) return {};
+  return Object.entries(stored).reduce((names, [cuit, name]) => {
+    const digits = String(cuit).replace(/\D/g, "");
+    if (isValidCuit(digits) && typeof name === "string" && name.trim()) names[digits] = name.trim();
+    return names;
+  }, {});
+}
+
 const money = value => "$" + Number(value).toLocaleString("es-AR", { maximumFractionDigits: 2 });
 const today = () => new Date().toISOString().slice(0, 10);
 const shortDate = value => new Date(`${value}T12:00:00`).toLocaleDateString("es-AR", { day: "numeric", month: "short" }).replace(".", "");
 const makeId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const normalize = value => String(value ?? "").trim().toLowerCase();
+const cuitDigits = value => String(value ?? "").replace(/\D/g, "");
+const formatCuit = value => {
+  const digits = cuitDigits(value);
+  return digits.length === 11 ? `${digits.slice(0, 2)}-${digits.slice(2, 10)}-${digits.slice(10)}` : String(value ?? "").trim();
+};
 const findRule = (rules, name) => rules.find(rule => normalize(rule.name) === normalize(name));
 const formatInvoiceType = type => ["A", "B", "C", "E", "T"].includes(type) ? `Factura ${type}` : "No identificada";
+
+function isValidCuit(value) {
+  const digits = cuitDigits(value);
+  if (!/^\d{11}$/.test(digits)) return false;
+  const weights = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2];
+  const sum = weights.reduce((total, weight, index) => total + Number(digits[index]) * weight, 0);
+  const checkDigit = 11 - (sum % 11);
+  const expected = checkDigit === 11 ? 0 : checkDigit === 10 ? 9 : checkDigit;
+  return Number(digits[10]) === expected;
+}
 
 function readFileAsBase64(blob) {
   return new Promise((resolve, reject) => {
@@ -124,6 +150,7 @@ function App() {
   const [categories, setCategories] = useState(initialCategories);
   const [budgets, setBudgets] = useState(initialBudgets);
   const [merchantRules, setMerchantRules] = useState(initialRules);
+  const [buyerNames, setBuyerNames] = useState(initialBuyerNames);
   const [model, setModel] = useState(() => {
     try {
       return localStorage.getItem(STORAGE.model) || MODEL_DEFAULT;
@@ -176,6 +203,9 @@ function App() {
   useEffect(() => {
     if (!writeStored(STORAGE.rules, merchantRules)) setMessage({ text: "No se pudieron guardar las reglas en este navegador.", error: true });
   }, [merchantRules]);
+  useEffect(() => {
+    if (!writeStored(STORAGE.buyerNames, buyerNames)) setMessage({ text: "No se pudieron guardar los nombres asociados a CUIT en este navegador.", error: true });
+  }, [buyerNames]);
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE.model, model);
@@ -349,6 +379,8 @@ function App() {
     const matchedRule = findRule(merchantRules, receipt.name || "");
     const suggested = categories.includes(receipt.cat) ? receipt.cat : FALLBACK;
     const category = matchedRule?.cat || suggested;
+    const buyerCuit = String(receipt.buyerCuit || "").trim();
+    const buyerKey = cuitDigits(buyerCuit);
     setReviews(current => [...current, {
       id: makeId(),
       name: receipt.name || "",
@@ -359,6 +391,8 @@ function App() {
       catTouched: false,
       source: receipt.source || "ticket",
       invoiceType: receipt.invoiceType || "",
+      buyerCuit,
+      buyerName: buyerNames[buyerKey] || receipt.buyerName || "",
       duplicate: false,
       warning: "",
       url: receipt.url || "",
@@ -406,7 +440,7 @@ function App() {
         parts.push({ inline_data: { mime_type: "image/jpeg", data: await readFileAsBase64(batch[index].blob) } });
       }
       parts.push({
-        text: `Sos un lector de tickets y facturas de Argentina. Te paso ${batch.length} imagen(es); cada una es un comprobante distinto. Devolvé SOLO un array JSON con exactamente ${batch.length} objetos, uno por imagen y en el mismo orden. Cada objeto tiene las claves: "comercio" (string), "fecha" (string YYYY-MM-DD, o "" si no se ve), "total" (número con punto decimal, ej 15432.50; el total final a pagar), "categoria" (una de: ${categories.join(", ")}), "tipo_factura" (una de "A", "B", "C", "E", "T" o "No identificada"). Identificá el tipo por la letra destacada y/o el código del comprobante (001=A, 006=B, 011=C); E y T también son tipos válidos. Si no es una factura, la letra/código no se ve con claridad o hay duda, respondé "No identificada"; no infieras el tipo por quién emite o recibe. En A suele discriminarse el IVA; en B/C el total suele mostrarse sin discriminarlo. Los números argentinos usan punto para miles y coma para decimales: convertí bien. Si un dato no se lee, usá "" o 0.`,
+        text: `Sos un lector de tickets y facturas de Argentina. Te paso ${batch.length} imagen(es); cada una es un comprobante distinto. Devolvé SOLO un array JSON con exactamente ${batch.length} objetos, uno por imagen y en el mismo orden. Cada objeto tiene las claves: "comercio" (string), "fecha" (string YYYY-MM-DD, o "" si no se ve), "total" (número con punto decimal, ej 15432.50; el total final a pagar), "categoria" (una de: ${categories.join(", ")}), "tipo_factura" (una de "A", "B", "C", "E", "T" o "No identificada"), "cuit_comprador" (string, los 11 dígitos del CUIT del comprador/receptor, o "" si no aparece claramente) y "nombre_comprador" (string, solo si aparece asociado explícitamente al comprador, o ""). REGLA CRÍTICA: el CUIT pedido es únicamente el del comprador/receptor/cliente. Buscalo solo en la sección identificada como comprador, receptor o cliente; nunca uses el CUIT del emisor, vendedor, proveedor o comercio, que suele aparecer en el encabezado. Si solo aparece el CUIT del emisor, devolvé "" para cuit_comprador. No deduzcas ni copies un CUIT de otra sección. Devolvé los 11 dígitos completos tal como se leen, sin inventar dígitos. Identificá el tipo de factura por la letra destacada y/o el código del comprobante (001=A, 006=B, 011=C); E y T también son tipos válidos. Si no es una factura, la letra/código no se ve con claridad o hay duda, respondé "No identificada"; no infieras el tipo por quién emite o recibe. En A suele discriminarse el IVA; en B/C el total suele mostrarse sin discriminarlo. Los números argentinos usan punto para miles y coma para decimales: convertí bien. Si un dato no se lee, usá "" o 0.`,
       });
       const response = await fetch("/api/gemini", {
         method: "POST",
@@ -433,6 +467,10 @@ function App() {
           invoiceType: ["A", "B", "C", "E", "T"].includes(String(result.tipo_factura || "").trim().toUpperCase())
             ? String(result.tipo_factura).trim().toUpperCase()
             : "No identificada",
+          buyerCuit: typeof result.cuit_comprador === "string" || typeof result.cuit_comprador === "number"
+            ? String(result.cuit_comprador)
+            : "",
+          buyerName: typeof result.nombre_comprador === "string" ? result.nombre_comprador : "",
         });
       });
       setQueue(current => current.filter(file => !batch.includes(file)));
@@ -467,6 +505,7 @@ function App() {
     const nextItems = [...items];
     const savedIds = [];
     const learnedRules = [];
+    const learnedBuyerNames = {};
     let duplicateCount = 0;
     let invalidCount = 0;
     let latestMonth = "";
@@ -474,8 +513,20 @@ function App() {
     cardsToSave.forEach(card => {
       const total = Number.parseFloat(card.total);
       const name = card.name.trim() || "Sin nombre";
+      const buyerKey = cuitDigits(card.buyerCuit);
+      const buyerName = learnedBuyerNames[buyerKey] || String(card.buyerName || "").trim() || buyerNames[buyerKey] || "";
       if (!(total > 0) || !card.date) {
         updateReview(card.id, { warning: "Falta la fecha o el total.", duplicate: false });
+        invalidCount += 1;
+        return;
+      }
+      if (buyerKey && !isValidCuit(buyerKey)) {
+        updateReview(card.id, { warning: "El CUIT del comprador no es válido. Corregilo o dejá el campo vacío.", duplicate: false });
+        invalidCount += 1;
+        return;
+      }
+      if (buyerKey && !buyerName) {
+        updateReview(card.id, { warning: "Este CUIT es nuevo. Ingresá el nombre del comprador antes de guardar.", duplicate: false });
         invalidCount += 1;
         return;
       }
@@ -499,8 +550,10 @@ function App() {
         total,
         cat: card.cat,
         invoiceType: card.invoiceType,
+        ...(buyerKey ? { buyerCuit: formatCuit(buyerKey), buyerName } : {}),
         ...(card.source === "audio" || card.source === "manual" ? { source: card.source } : {}),
       });
+      if (buyerKey) learnedBuyerNames[buyerKey] = buyerName;
       if (card.catTouched && card.cat !== card.initialCat) learnedRules.push({ name, cat: card.cat });
       savedIds.push(card.id);
       latestMonth = card.date.slice(0, 7);
@@ -512,6 +565,9 @@ function App() {
       setReviews(current => current.filter(card => !savedIds.includes(card.id)));
       setMonth(latestMonth);
       learnedRules.forEach(rule => applyRule(rule.name, rule.cat));
+      if (Object.keys(learnedBuyerNames).length) {
+        setBuyerNames(current => ({ ...current, ...learnedBuyerNames }));
+      }
     }
     return { saved: savedIds.length, duplicateCount, invalidCount };
   }
@@ -538,17 +594,54 @@ function App() {
 
   function openEdit(item) {
     setEditing(item);
-    setEditValues({ name: item.name, date: item.date, total: String(item.total), cat: item.cat });
+    setEditValues({
+      name: item.name,
+      date: item.date,
+      total: String(item.total),
+      cat: item.cat,
+      buyerCuit: item.buyerCuit || "",
+      buyerName: buyerNames[cuitDigits(item.buyerCuit)] || item.buyerName || "",
+    });
+  }
+
+  function updateEditBuyerCuit(value) {
+    const nextKey = cuitDigits(value);
+    setEditValues(current => ({
+      ...current,
+      buyerCuit: value,
+      buyerName: buyerNames[nextKey] || (nextKey === cuitDigits(current.buyerCuit) ? current.buyerName : ""),
+    }));
   }
 
   function saveEdit(event) {
     event.preventDefault();
     const total = Number.parseFloat(editValues.total);
-    if (!(total > 0) || !editValues.date) return;
+    if (!(total > 0) || !editValues.date) {
+      say("Completá una fecha y un total válido.", true);
+      return;
+    }
     const name = editValues.name.trim() || "Sin nombre";
+    const buyerKey = cuitDigits(editValues.buyerCuit);
+    const buyerName = String(editValues.buyerName || "").trim() || buyerNames[buyerKey] || "";
+    if (buyerKey && !isValidCuit(buyerKey)) {
+      say("El CUIT del comprador no es válido. Corregilo o dejá el campo vacío.", true);
+      return;
+    }
+    if (buyerKey && !buyerName) {
+      say("Ingresá el nombre asociado a este CUIT antes de guardar.", true);
+      return;
+    }
     setItems(current => current.map(item => item.id === editing.id
-      ? { ...item, name, date: editValues.date, total, cat: editValues.cat }
+      ? {
+          ...item,
+          name,
+          date: editValues.date,
+          total,
+          cat: editValues.cat,
+          ...(buyerKey ? { buyerCuit: formatCuit(buyerKey), buyerName } : { buyerCuit: "", buyerName: "" }),
+        }
       : item));
+    if (buyerKey) setBuyerNames(current => ({ ...current, [buyerKey]: buyerName }));
     if (editValues.cat !== editing.cat) applyRule(name, editValues.cat);
     setMonth(editValues.date.slice(0, 7));
     setEditing(null);
@@ -647,12 +740,13 @@ function App() {
     download(
       `gastos-copia-${today()}.json`,
       JSON.stringify({
-        version: 2,
+        version: 3,
         exportado: new Date().toISOString(),
         categorias: categories,
         gastos: items,
         presupuestos: budgets,
         reglasComercio: merchantRules,
+        compradoresCuit: buyerNames,
       }),
       "application/json",
     );
@@ -673,6 +767,19 @@ function App() {
       });
       const incomingItems = (Array.isArray(data.gastos) ? data.gastos : [])
         .filter(item => item && typeof item.date === "string" && Number(item.total) > 0);
+      const nextBuyerNames = { ...buyerNames };
+      if (data.compradoresCuit && typeof data.compradoresCuit === "object" && !Array.isArray(data.compradoresCuit)) {
+        Object.entries(data.compradoresCuit).forEach(([cuit, name]) => {
+          const digits = cuitDigits(cuit);
+          if (isValidCuit(digits) && typeof name === "string" && name.trim()) nextBuyerNames[digits] = name.trim();
+        });
+      }
+      incomingItems.forEach(item => {
+        const digits = cuitDigits(item.buyerCuit);
+        if (isValidCuit(digits) && typeof item.buyerName === "string" && item.buyerName.trim()) {
+          nextBuyerNames[digits] = item.buyerName.trim();
+        }
+      });
       incomingItems.forEach(item => {
         if (item.cat && !nextCategories.includes(item.cat)) nextCategories.splice(nextCategories.length - 1, 0, item.cat);
       });
@@ -687,6 +794,10 @@ function App() {
           total: Number(item.total),
           cat: String(item.cat || FALLBACK),
           ...(item.invoiceType ? { invoiceType: String(item.invoiceType) } : {}),
+          ...(isValidCuit(item.buyerCuit) ? {
+            buyerCuit: formatCuit(item.buyerCuit),
+            buyerName: String(item.buyerName || nextBuyerNames[cuitDigits(item.buyerCuit)] || ""),
+          } : {}),
           ...(item.source === "audio" || item.source === "manual" ? { source: item.source } : {}),
         });
       });
@@ -709,6 +820,7 @@ function App() {
       setItems(current => [...current, ...addedItems]);
       setBudgets(nextBudgets);
       setMerchantRules(nextRules);
+      setBuyerNames(nextBuyerNames);
       say(`Copia importada: ${addedItems.length} gasto(s) nuevo(s).`);
     } catch {
       say("El archivo no es una copia válida.", true);
@@ -890,6 +1002,33 @@ function App() {
           {!merchantRules.length && <div className="empty">No hay reglas guardadas.</div>}
           <p className="empty" style={{ margin: "4px 0" }}>Al cambiar manualmente la categoría de un gasto, se recuerda para los próximos tickets de ese comercio.</p>
 
+          <h3>Compradores identificados por CUIT</h3>
+          {Object.entries(buyerNames).length ? (
+            Object.entries(buyerNames).map(([cuit, name]) => (
+              <div className="setting-row buyer-name-row" key={cuit}>
+                <strong>{formatCuit(cuit)}</strong>
+                <input
+                  aria-label={`Nombre asociado al CUIT ${formatCuit(cuit)}`}
+                  value={name}
+                  onChange={event => setBuyerNames(current => ({ ...current, [cuit]: event.target.value }))}
+                />
+                <button
+                  className="x"
+                  aria-label={`Quitar nombre del CUIT ${formatCuit(cuit)}`}
+                  title="Quitar asociación"
+                  onClick={() => setBuyerNames(current => {
+                    const next = { ...current };
+                    delete next[cuit];
+                    return next;
+                  })}
+                >✕</button>
+              </div>
+            ))
+          ) : (
+            <p className="empty">Los CUIT de compradores se guardan acá cuando confirmás un comprobante.</p>
+          )}
+          <p className="empty" style={{ margin: "4px 0" }}>La asociación se guarda en este dispositivo y también se incluye en las copias de seguridad.</p>
+
           <h3>Copia de seguridad</h3>
           <div className="row">
             <button className="sec" onClick={exportBackup}>Exportar copia</button>
@@ -1000,6 +1139,47 @@ function App() {
                       onChange={value => updateReview(card.id, { cat: value, catTouched: true })}
                     />
                   </div>
+                  {card.source !== "audio" && (
+                    <div className="full buyer-review">
+                      <strong>Datos del comprador</strong>
+                      <p>Se registra el CUIT del comprador/receptor, no el del comercio que emitió el comprobante.</p>
+                      <label htmlFor={`review-buyer-cuit-${card.id}`}>CUIT del comprador (opcional)</label>
+                      <input
+                        id={`review-buyer-cuit-${card.id}`}
+                        inputMode="numeric"
+                        autoComplete="off"
+                        placeholder="20-12345678-9"
+                        value={card.buyerCuit}
+                        onChange={event => {
+                          const buyerCuit = event.target.value;
+                          const nextKey = cuitDigits(buyerCuit);
+                          const currentKey = cuitDigits(card.buyerCuit);
+                          updateReview(card.id, {
+                            buyerCuit,
+                            buyerName: buyerNames[nextKey] || (nextKey === currentKey ? card.buyerName : ""),
+                            warning: "",
+                          });
+                        }}
+                      />
+                      {!card.buyerCuit.trim() ? (
+                        <p>Dejalo vacío si el comprobante no muestra el CUIT del comprador.</p>
+                      ) : !isValidCuit(card.buyerCuit) ? (
+                        <p className="warn">Verificá que el CUIT del comprador tenga 11 dígitos y sea válido.</p>
+                      ) : (
+                        <>
+                          <label htmlFor={`review-buyer-name-${card.id}`}>Nombre asociado al CUIT</label>
+                          <input
+                            id={`review-buyer-name-${card.id}`}
+                            autoComplete="organization"
+                            placeholder="Nombre del comprador"
+                            value={card.buyerName}
+                            onChange={event => updateReview(card.id, { buyerName: event.target.value, warning: "" })}
+                          />
+                          <p>{buyerNames[cuitDigits(card.buyerCuit)] ? "CUIT ya registrado. Podés corregir el nombre si hace falta." : "CUIT nuevo: ingresá el nombre para guardarlo y reconocerlo en próximos comprobantes."}</p>
+                        </>
+                      )}
+                    </div>
+                  )}
                   {card.warning && <div className="warn full">{card.warning}</div>}
                   <div className="full invoice-type">
                     {card.source === "audio"
@@ -1175,7 +1355,10 @@ function App() {
                         </span>
                         <div className="movement-description">
                           <strong>{item.name}</strong>
-                          <span>{item.cat} · {shortDate(item.date)} · {item.source === "audio" ? "Audio sin comprobante" : item.source === "manual" ? "Carga manual" : item.invoiceType ? formatInvoiceType(item.invoiceType) : "Comprobante"}</span>
+                          <span>
+                            {item.cat} · {shortDate(item.date)} · {item.source === "audio" ? "Audio sin comprobante" : item.source === "manual" ? "Carga manual" : item.invoiceType ? formatInvoiceType(item.invoiceType) : "Comprobante"}
+                            {item.buyerCuit && <> · Comprador: {buyerNames[cuitDigits(item.buyerCuit)] || item.buyerName || "Sin nombre"} ({formatCuit(item.buyerCuit)})</>}
+                          </span>
                         </div>
                         <strong className="movement-amount">{money(item.total)}</strong>
                         <div className="movement-actions">
@@ -1340,6 +1523,27 @@ function App() {
                   onChange={value => setEditValues(current => ({ ...current, cat: value }))}
                 />
               </div>
+              <div className="full">
+                <label htmlFor="e-buyer-cuit">CUIT del comprador</label>
+                <input
+                  id="e-buyer-cuit"
+                  inputMode="numeric"
+                  placeholder="Opcional · 20-12345678-9"
+                  value={editValues.buyerCuit}
+                  onChange={event => updateEditBuyerCuit(event.target.value)}
+                />
+              </div>
+              {isValidCuit(editValues.buyerCuit) && (
+                <div className="full">
+                  <label htmlFor="e-buyer-name">Nombre asociado al CUIT</label>
+                  <input
+                    id="e-buyer-name"
+                    autoComplete="organization"
+                    value={editValues.buyerName}
+                    onChange={event => setEditValues(current => ({ ...current, buyerName: event.target.value }))}
+                  />
+                </div>
+              )}
             </div>
           )}
           <div className="row" style={{ marginTop: 12 }}>
