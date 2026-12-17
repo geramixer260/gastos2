@@ -62,6 +62,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 const makeId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const normalize = value => String(value ?? "").trim().toLowerCase();
 const findRule = (rules, name) => rules.find(rule => normalize(rule.name) === normalize(name));
+const formatInvoiceType = type => ["A", "B", "C", "E", "T"].includes(type) ? `Factura ${type}` : "No identificada";
 
 function readFileAsBase64(blob) {
   return new Promise((resolve, reject) => {
@@ -145,6 +146,7 @@ function App() {
   const [editing, setEditing] = useState(null);
   const [editValues, setEditValues] = useState(null);
   const cameraInput = useRef(null);
+  const directCameraInput = useRef(null);
   const galleryInput = useRef(null);
   const backupInput = useRef(null);
   const dialogRef = useRef(null);
@@ -209,26 +211,33 @@ function App() {
       cat: category,
       initialCat: category,
       catTouched: false,
+      invoiceType: receipt.invoiceType || "",
       duplicate: false,
       warning: "",
       url: receipt.url || "",
     }]);
   }
 
-  async function addFiles(fileList) {
+  async function addFiles(fileList, verifyImmediately = false) {
     const files = [...fileList];
-    const available = Math.max(0, MAX_TICKETS - queue.length);
+    const available = verifyImmediately ? files.length : Math.max(0, MAX_TICKETS - queue.length);
     if (files.length > available) {
       say(`Máximo ${MAX_TICKETS} tickets por tanda. Leé estos y después cargás más.`, true);
     }
+    const added = [];
     for (const file of files.slice(0, available)) {
       try {
         const blob = await shrinkImage(file);
-        setQueue(current => [...current, { blob, url: URL.createObjectURL(blob) }]);
+        added.push({ blob, url: URL.createObjectURL(blob) });
       } catch (error) {
         say(error.message || "No se pudo procesar la imagen.", true);
       }
     }
+    if (verifyImmediately) {
+      if (added.length) await processTickets(added);
+      return;
+    }
+    if (added.length) setQueue(current => [...current, ...added]);
     const count = Math.min(files.length, available);
     if (count) say(`${count} foto(s) lista(s). Podés sacar más (máx. ${MAX_TICKETS}) o tocar “Leer”.`);
   }
@@ -239,11 +248,10 @@ function App() {
     say("");
   }
 
-  async function readTickets() {
-    if (!queue.length || reading) return;
+  async function processTickets(batch) {
+    if (!batch.length || reading) return;
     setReading(true);
-    say(`Leyendo ${queue.length} ticket(s)…`);
-    const batch = queue.slice();
+    say(`Leyendo ${batch.length} ticket(s)…`);
     try {
       const parts = [];
       for (let index = 0; index < batch.length; index += 1) {
@@ -251,7 +259,7 @@ function App() {
         parts.push({ inline_data: { mime_type: "image/jpeg", data: await readFileAsBase64(batch[index].blob) } });
       }
       parts.push({
-        text: `Sos un lector de tickets y facturas de Argentina. Te paso ${batch.length} imagen(es); cada una es un ticket distinto. Devolvé SOLO un array JSON con exactamente ${batch.length} objetos, uno por imagen y en el mismo orden. Cada objeto tiene las claves: "comercio" (string), "fecha" (string YYYY-MM-DD, o "" si no se ve), "total" (número con punto decimal, ej 15432.50; el total final a pagar), "categoria" (una de: ${categories.join(", ")}). Los números argentinos usan punto para miles y coma para decimales: convertí bien. Si un dato no se lee, usá "" o 0.`,
+        text: `Sos un lector de tickets y facturas de Argentina. Te paso ${batch.length} imagen(es); cada una es un comprobante distinto. Devolvé SOLO un array JSON con exactamente ${batch.length} objetos, uno por imagen y en el mismo orden. Cada objeto tiene las claves: "comercio" (string), "fecha" (string YYYY-MM-DD, o "" si no se ve), "total" (número con punto decimal, ej 15432.50; el total final a pagar), "categoria" (una de: ${categories.join(", ")}), "tipo_factura" (una de "A", "B", "C", "E", "T" o "No identificada"). Identificá el tipo por la letra destacada y/o el código del comprobante (001=A, 006=B, 011=C); E y T también son tipos válidos. Si no es una factura, la letra/código no se ve con claridad o hay duda, respondé "No identificada"; no infieras el tipo por quién emite o recibe. En A suele discriminarse el IVA; en B/C el total suele mostrarse sin discriminarlo. Los números argentinos usan punto para miles y coma para decimales: convertí bien. Si un dato no se lee, usá "" o 0.`,
       });
       const response = await fetch("/api/gemini", {
         method: "POST",
@@ -275,9 +283,12 @@ function App() {
           date: /^\d{4}-\d{2}-\d{2}$/.test(result.fecha || "") ? result.fecha : today(),
           total: Number(result.total) > 0 ? Number(result.total) : "",
           cat: categories.includes(result.categoria) ? result.categoria : FALLBACK,
+          invoiceType: ["A", "B", "C", "E", "T"].includes(String(result.tipo_factura || "").trim().toUpperCase())
+            ? String(result.tipo_factura).trim().toUpperCase()
+            : "No identificada",
         });
       });
-      setQueue([]);
+      setQueue(current => current.filter(file => !batch.includes(file)));
       say(receipts.length !== batch.length
         ? `La IA devolvió ${receipts.length} resultado(s) para ${batch.length} foto(s): revisá todo con cuidado.`
         : "Listo. Revisá los datos antes de guardar: la IA puede equivocarse.",
@@ -287,6 +298,10 @@ function App() {
     } finally {
       setReading(false);
     }
+  }
+
+  function readTickets() {
+    processTickets(queue.slice());
   }
 
   function updateReview(id, changes) {
@@ -330,7 +345,7 @@ function App() {
         duplicateCount += 1;
         return;
       }
-      nextItems.push({ id: makeId(), name, date: card.date, total, cat: card.cat });
+      nextItems.push({ id: makeId(), name, date: card.date, total, cat: card.cat, invoiceType: card.invoiceType });
       if (card.catTouched && card.cat !== card.initialCat) learnedRules.push({ name, cat: card.cat });
       savedIds.push(card.id);
       latestMonth = card.date.slice(0, 7);
@@ -516,6 +531,7 @@ function App() {
           date: item.date,
           total: Number(item.total),
           cat: String(item.cat || FALLBACK),
+          ...(item.invoiceType ? { invoiceType: String(item.invoiceType) } : {}),
         });
       });
       const nextBudgets = { ...budgets };
@@ -712,7 +728,7 @@ function App() {
       <section className="card">
         <h2>1. Cargá tus tickets</h2>
         <div className="row">
-          <button onClick={() => cameraInput.current?.click()}>📷 Sacar foto</button>
+          <button disabled={reading} onClick={() => cameraInput.current?.click()}>📷 Sacar foto</button>
           <button className="sec" onClick={() => galleryInput.current?.click()}>🖼 Galería</button>
           <button className="sec" onClick={() => { addReviewCard({}); say(""); }}>＋ A mano</button>
         </div>
@@ -792,6 +808,7 @@ function App() {
                     />
                   </div>
                   {card.warning && <div className="warn full">{card.warning}</div>}
+                  <div className="full invoice-type">Tipo de comprobante: <strong>{formatInvoiceType(card.invoiceType)}</strong></div>
                 </div>
                 <div className="row" style={{ marginTop: 10 }}>
                   <button onClick={() => saveOneReview(card)}>{card.duplicate ? "Guardar igual" : "Guardar"}</button>
@@ -889,7 +906,7 @@ function App() {
         <div className="tw">
           <table>
             <thead>
-              <tr><th>Fecha</th><th>Comercio</th><th>Categoría</th><th className="r">Total</th><th /></tr>
+              <tr><th>Fecha</th><th>Comercio</th><th>Categoría</th><th>Comprobante</th><th className="r">Total</th><th /></tr>
             </thead>
             <tbody>
               {filteredItems.map(item => (
@@ -897,6 +914,7 @@ function App() {
                   <td>{item.date}</td>
                   <td>{item.name}</td>
                   <td>{item.cat}</td>
+                  <td>{item.invoiceType ? formatInvoiceType(item.invoiceType) : "—"}</td>
                   <td className="r">{money(item.total)}</td>
                   <td>
                     <button className="sec" style={{ padding: "2px 8px" }} title="Editar" aria-label="Editar gasto" onClick={() => openEdit(item)}>✎</button>
@@ -926,15 +944,18 @@ function App() {
         </button>
         <button
           type="button"
-          className={activeTab === "tickets" ? "nav-button active" : "nav-button"}
-          aria-label="Tickets"
-          aria-current={activeTab === "tickets" ? "page" : undefined}
-          onClick={() => setActiveTab("tickets")}
+          className="nav-button"
+          aria-label="Escanear ticket"
+          disabled={reading}
+          onClick={() => {
+            setActiveTab("tickets");
+            directCameraInput.current?.click();
+          }}
         >
           <span className="nav-icon nav-icon-main" aria-hidden="true">
-            <svg viewBox="0 0 24 24"><path d="M8 7.5h8M8 12h8m-8 4.5h5M7 3h10a2 2 0 0 1 2 2v14l-2-1.5-2 1.5-2-1.5L11 19l-2-1.5L7 19V5a2 2 0 0 1 0-2Z" /></svg>
+            <svg viewBox="0 0 24 24"><path d="M4 7h3l1.5-2h7L17 7h3v12H4zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z" /></svg>
           </span>
-          <span>Tickets</span>
+          <span>Escanear</span>
         </button>
         <button
           type="button"
@@ -949,6 +970,11 @@ function App() {
           <span>Resumen</span>
         </button>
       </nav>
+
+      <input ref={directCameraInput} type="file" accept="image/*" capture="environment" hidden onChange={async event => {
+        await addFiles(event.target.files, true);
+        event.target.value = "";
+      }} />
 
       <dialog ref={dialogRef} onCancel={event => { event.preventDefault(); setEditing(null); }}>
         <form onSubmit={saveEdit}>
