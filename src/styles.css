@@ -315,7 +315,15 @@ label { color: #514762; font-size: .82rem; font-weight: 700; }
 .text-button { padding: 6px; border: 0; background: transparent; color: #6039c9; font-size: .8rem; font-weight: 800; }
 .movement-total .text-button { margin-left: auto; }
 .movement-list { max-height: 510px; overflow-y: auto; }
-.movement-row { display: flex; min-height: 66px; align-items: center; gap: 11px; padding: 9px 0; border-bottom: 1px solid #f0edf5; }
+.movement-row { display: flex; min-height: 66px; flex-wrap: wrap; align-items: center; gap: 11px; padding: 9px 0; border-bottom: 1px solid #f0edf5; cursor: pointer; }
+.movement-row.expanded { padding: 12px 0 14px; background: linear-gradient(180deg, transparent 0, #fbfaff 100%); }
+.movement-summary { display: flex; min-width: 0; flex: 1; align-items: center; gap: 11px; }
+.movement-chevron { width: 22px; flex: none; color: #777087; text-align: center; font-size: 1rem; }
+.movement-details { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 12px 10px 2px 51px; }
+.movement-details > div { display: grid; min-width: 0; gap: 3px; padding: 9px 10px; border: 1px solid #eeeaf4; border-radius: 10px; background: #fff; }
+.movement-details span { color: var(--mut); font-size: .68rem; }
+.movement-details strong { overflow-wrap: anywhere; font-size: .78rem; line-height: 1.35; }
+.movement-detail-link { align-content: center; }
 .movement-category { display: grid; width: 40px; height: 40px; flex: none; place-items: center; border-radius: 12px; font-weight: 800; }
 .movement-description { display: grid; min-width: 0; flex: 1; gap: 3px; }
 .movement-description strong { overflow: hidden; font-size: .86rem; text-overflow: ellipsis; white-space: nowrap; }
@@ -467,6 +475,7 @@ dialog::backdrop { background: rgba(36, 23, 59, .45); }
   .movement-amount { font-size: .78rem; }
   .movement-description strong { font-size: .8rem; }
   .movement-description span { max-width: 43vw; font-size: .68rem; }
+  .movement-details { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 10px 0 0; }
   .movement-total { flex-wrap: wrap; }
   .upload-heading h2, .audio-card h2 { font-size: 1.3rem; }
   .upload-art { width: 48px; height: 48px; }
