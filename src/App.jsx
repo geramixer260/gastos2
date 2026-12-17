@@ -23,6 +23,7 @@ const STORAGE = {
   budgets: "gastos-tickets-budgets",
   rules: "gastos-tickets-merchant-rules",
   buyerNames: "gastos-tickets-buyer-cuits",
+  deletedItemIds: "gastos-tickets-deleted-items",
 };
 
 function readStored(key, fallback) {
@@ -67,6 +68,51 @@ function initialBuyerNames() {
     if (isValidCuit(digits) && typeof name === "string" && name.trim()) names[digits] = name.trim();
     return names;
   }, {});
+}
+
+function initialDeletedItemIds() {
+  const stored = readStored(STORAGE.deletedItemIds, []);
+  return Array.isArray(stored) ? [...new Set(stored.filter(id => typeof id === "string"))] : [];
+}
+
+function mergeSharedSnapshots(local = {}, remote = {}) {
+  const deletedItemIds = [...new Set([
+    ...(Array.isArray(local.deletedItemIds) ? local.deletedItemIds : []),
+    ...(Array.isArray(remote.deletedItemIds) ? remote.deletedItemIds : []),
+  ].filter(id => typeof id === "string"))];
+  const deleted = new Set(deletedItemIds);
+  const itemsById = new Map();
+  [...(Array.isArray(local.items) ? local.items : []), ...(Array.isArray(remote.items) ? remote.items : [])]
+    .filter(item => item && typeof item.id === "string" && !deleted.has(item.id))
+    .forEach(item => {
+      const current = itemsById.get(item.id);
+      const currentTime = Date.parse(current?.updatedAt || "") || 0;
+      const itemTime = Date.parse(item.updatedAt || "") || 0;
+      if (!current || itemTime >= currentTime) itemsById.set(item.id, item);
+    });
+
+  const rulesByName = new Map();
+  [...(Array.isArray(local.merchantRules) ? local.merchantRules : []),
+    ...(Array.isArray(remote.merchantRules) ? remote.merchantRules : [])]
+    .filter(rule => rule && typeof rule.name === "string" && typeof rule.cat === "string")
+    .forEach(rule => rulesByName.set(normalize(rule.name), rule));
+
+  const localBudgets = local.budgets && typeof local.budgets === "object" ? local.budgets : {};
+  const remoteBudgets = remote.budgets && typeof remote.budgets === "object" ? remote.budgets : {};
+  const localBuyerNames = local.buyerNames && typeof local.buyerNames === "object" ? local.buyerNames : {};
+  const remoteBuyerNames = remote.buyerNames && typeof remote.buyerNames === "object" ? remote.buyerNames : {};
+  return {
+    items: [...itemsById.values()].sort((a, b) => String(a.date || "").localeCompare(String(b.date || ""))),
+    deletedItemIds,
+    categories: [...new Set([
+      ...(Array.isArray(local.categories) ? local.categories : []),
+      ...(Array.isArray(remote.categories) ? remote.categories : []),
+      FALLBACK,
+    ])],
+    budgets: { ...localBudgets, ...remoteBudgets },
+    merchantRules: [...rulesByName.values()],
+    buyerNames: { ...localBuyerNames, ...remoteBuyerNames },
+  };
 }
 
 const money = value => "$" + Number(value).toLocaleString("es-AR", { maximumFractionDigits: 2 });
@@ -151,6 +197,14 @@ function App() {
   const [budgets, setBudgets] = useState(initialBudgets);
   const [merchantRules, setMerchantRules] = useState(initialRules);
   const [buyerNames, setBuyerNames] = useState(initialBuyerNames);
+  const [deletedItemIds, setDeletedItemIds] = useState(initialDeletedItemIds);
+  const [authEmail, setAuthEmail] = useState("");
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authError, setAuthError] = useState(() => new URLSearchParams(location.search).get("loginError") || "");
+  const [driveReady, setDriveReady] = useState(false);
+  const [driveStatus, setDriveStatus] = useState("loading");
+  const [driveError, setDriveError] = useState("");
+  const [driveRetryCount, setDriveRetryCount] = useState(0);
   const [model, setModel] = useState(() => {
     try {
       return localStorage.getItem(STORAGE.model) || MODEL_DEFAULT;
@@ -163,6 +217,7 @@ function App() {
   const [reviews, setReviews] = useState([]);
   const [message, setMessage] = useState({ text: "", error: false });
   const [reading, setReading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [audioStarting, setAudioStarting] = useState(false);
   const [audioRecording, setAudioRecording] = useState(false);
   const [audioProcessing, setAudioProcessing] = useState(false);
@@ -193,6 +248,42 @@ function App() {
   const backupInput = useRef(null);
   const dialogRef = useRef(null);
   const scannerDialogRef = useRef(null);
+  const sharedSnapshot = useMemo(() => ({
+    items,
+    deletedItemIds,
+    categories,
+    budgets,
+    merchantRules,
+    buyerNames,
+  }), [items, deletedItemIds, categories, budgets, merchantRules, buyerNames]);
+  const sharedSnapshotRef = useRef(sharedSnapshot);
+  sharedSnapshotRef.current = sharedSnapshot;
+
+  function applySharedSnapshot(remoteSnapshot) {
+    const merged = mergeSharedSnapshots(sharedSnapshotRef.current, remoteSnapshot || {});
+    setItems(current => JSON.stringify(current) === JSON.stringify(merged.items) ? current : merged.items);
+    setDeletedItemIds(current => JSON.stringify(current) === JSON.stringify(merged.deletedItemIds) ? current : merged.deletedItemIds);
+    setCategories(current => JSON.stringify(current) === JSON.stringify(merged.categories) ? current : merged.categories);
+    setBudgets(current => JSON.stringify(current) === JSON.stringify(merged.budgets) ? current : merged.budgets);
+    setMerchantRules(current => JSON.stringify(current) === JSON.stringify(merged.merchantRules) ? current : merged.merchantRules);
+    setBuyerNames(current => JSON.stringify(current) === JSON.stringify(merged.buyerNames) ? current : merged.buyerNames);
+  }
+
+  async function callDrive(payload) {
+    const response = await fetch("/api/drive", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.status === 401) {
+      setAuthEmail("");
+      setDriveReady(false);
+      setDriveStatus("authentication-required");
+    }
+    if (!response.ok) throw new Error(data.error || `Google Drive respondió ${response.status}.`);
+    return data;
+  }
 
   useEffect(() => {
     if (!writeStored(STORAGE.items, items)) setMessage({ text: "No se pudieron guardar los gastos en este navegador.", error: true });
@@ -209,6 +300,9 @@ function App() {
   useEffect(() => {
     if (!writeStored(STORAGE.buyerNames, buyerNames)) setMessage({ text: "No se pudieron guardar los nombres asociados a CUIT en este navegador.", error: true });
   }, [buyerNames]);
+  useEffect(() => {
+    if (!writeStored(STORAGE.deletedItemIds, deletedItemIds)) setMessage({ text: "No se pudieron guardar los cambios pendientes de sincronización.", error: true });
+  }, [deletedItemIds]);
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE.model, model);
@@ -231,6 +325,90 @@ function App() {
     }
   }, [scannerOpen]);
   useEffect(() => {
+    let active = true;
+    fetch("/api/auth?mode=session")
+      .then(async response => {
+        const data = await response.json().catch(() => ({}));
+        if (response.status === 401) return "";
+        if (!response.ok) throw new Error(data.error || "No se pudo consultar la sesión.");
+        return data.email || "";
+      })
+      .then(email => {
+        if (active) setAuthEmail(email);
+      })
+      .catch(error => {
+        if (active) setAuthError(error.message || "No se pudo conectar con el inicio de sesión.");
+      })
+      .finally(() => {
+        if (active) setAuthLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    if (!authEmail) {
+      setDriveReady(false);
+      setDriveStatus("authentication-required");
+      return;
+    }
+    let active = true;
+    setDriveReady(false);
+    setDriveStatus("loading");
+    setDriveError("");
+    callDrive({ operation: "load" })
+      .then(({ snapshot }) => {
+        if (!active) return;
+        if (snapshot) applySharedSnapshot(snapshot);
+        setDriveReady(true);
+        setDriveStatus("connected");
+      })
+      .catch(error => {
+        if (!active) return;
+        setDriveStatus("error");
+        setDriveError(error.message || "No se pudo cargar la información compartida.");
+      });
+    return () => { active = false; };
+  }, [authEmail, driveRetryCount]);
+  useEffect(() => {
+    if (!authEmail || !driveReady) return undefined;
+    const timer = setTimeout(async () => {
+      setDriveStatus("syncing");
+      try {
+        const { snapshot } = await callDrive({ operation: "sync", snapshot: sharedSnapshot });
+        applySharedSnapshot(snapshot);
+        setDriveStatus("connected");
+        setDriveError("");
+      } catch (error) {
+        setDriveStatus("error");
+        setDriveError(error.message || "No se pudieron sincronizar los datos.");
+      }
+    }, 900);
+    return () => clearTimeout(timer);
+  }, [authEmail, driveReady, sharedSnapshot]);
+  useEffect(() => {
+    if (!authEmail || !driveReady) return undefined;
+    let active = true;
+    const poll = async () => {
+      try {
+        const { snapshot } = await callDrive({ operation: "load" });
+        if (active && snapshot) {
+          applySharedSnapshot(snapshot);
+          setDriveStatus("connected");
+          setDriveError("");
+        }
+      } catch (error) {
+        if (active) {
+          setDriveStatus("error");
+          setDriveError(error.message || "No se pudieron consultar los datos compartidos.");
+        }
+      }
+    };
+    const interval = setInterval(poll, 25000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [authEmail, driveReady]);
+  useEffect(() => {
     if (!("serviceWorker" in navigator) || !location.protocol.startsWith("http")) return;
     navigator.serviceWorker.register("/sw.js").catch(error => {
       console.error("No se pudo registrar la aplicación sin conexión.", error);
@@ -246,6 +424,19 @@ function App() {
 
   function say(text, error = false) {
     setMessage({ text, error });
+  }
+
+  async function signOut() {
+    try {
+      const response = await fetch("/api/auth?mode=logout", { method: "POST" });
+      if (!response.ok) throw new Error("No se pudo cerrar la sesión.");
+      setAuthEmail("");
+      setDriveReady(false);
+      setDriveStatus("authentication-required");
+      setSettingsOpen(false);
+    } catch (error) {
+      setAuthError(error.message || "No se pudo cerrar la sesión.");
+    }
   }
 
   async function processAudio(blob) {
@@ -267,6 +458,10 @@ function App() {
         }),
       });
       const data = await response.json();
+      if (response.status === 401) {
+        setAuthEmail("");
+        setDriveReady(false);
+      }
       if (!response.ok) throw new Error((data.error && data.error.message) || String(response.status));
       const responseParts = data.candidates?.[0]?.content?.parts || [];
       const result = JSON.parse(responseParts.map(part => part.text || "").join("").replace(/```json|```/g, "").trim());
@@ -462,6 +657,10 @@ function App() {
         }),
       });
       const data = await response.json();
+      if (response.status === 401) {
+        setAuthEmail("");
+        setDriveReady(false);
+      }
       if (!response.ok) throw new Error((data.error && data.error.message) || String(response.status));
       const responseParts = data.candidates?.[0]?.content?.parts || [];
       const parsed = JSON.parse(responseParts.map(part => part.text || "").join("").replace(/```json|```/g, "").trim());
@@ -511,7 +710,9 @@ function App() {
     });
   }
 
-  function saveReviewCards(cardsToSave, forceIds = new Set()) {
+  async function saveReviewCards(cardsToSave, forceIds = new Set()) {
+    if (saving) return { saved: 0, duplicateCount: 0, invalidCount: cardsToSave.length };
+    setSaving(true);
     const nextItems = [...items];
     const savedIds = [];
     const learnedRules = [];
@@ -520,74 +721,102 @@ function App() {
     let invalidCount = 0;
     let latestMonth = "";
 
-    cardsToSave.forEach(card => {
-      const total = Number.parseFloat(card.total);
-      const name = card.name.trim() || "Sin nombre";
-      const buyerKey = cuitDigits(card.buyerCuit);
-      const buyerName = learnedBuyerNames[buyerKey] || String(card.buyerName || "").trim() || buyerNames[buyerKey] || "";
-      if (!(total > 0) || !card.date) {
-        updateReview(card.id, { warning: "Falta la fecha o el total.", duplicate: false });
-        invalidCount += 1;
-        return;
-      }
-      if (buyerKey && !isValidCuit(buyerKey)) {
-        updateReview(card.id, { warning: "El CUIT del comprador no es válido. Corregilo o dejá el campo vacío.", duplicate: false });
-        invalidCount += 1;
-        return;
-      }
-      if (buyerKey && !buyerName) {
-        updateReview(card.id, { warning: "Este CUIT es nuevo. Ingresá el nombre del comprador antes de guardar.", duplicate: false });
-        invalidCount += 1;
-        return;
-      }
-      const duplicate = nextItems.some(item =>
-        item.name.trim().toLowerCase() === name.toLowerCase() &&
-        item.date === card.date &&
-        Math.abs(item.total - total) < 0.005,
-      );
-      if (duplicate && !forceIds.has(card.id)) {
-        updateReview(card.id, {
-          warning: "Ya hay un gasto igual (mismo comercio, fecha y total). Tocá “Guardar igual” si es otro.",
-          duplicate: true,
+    try {
+      for (const card of cardsToSave) {
+        const total = Number.parseFloat(card.total);
+        const name = card.name.trim() || "Sin nombre";
+        const buyerKey = cuitDigits(card.buyerCuit);
+        const buyerName = learnedBuyerNames[buyerKey] || String(card.buyerName || "").trim() || buyerNames[buyerKey] || "";
+        if (!(total > 0) || !card.date) {
+          updateReview(card.id, { warning: "Falta la fecha o el total.", duplicate: false });
+          invalidCount += 1;
+          continue;
+        }
+        if (buyerKey && !isValidCuit(buyerKey)) {
+          updateReview(card.id, { warning: "El CUIT del comprador no es válido. Corregilo o dejá el campo vacío.", duplicate: false });
+          invalidCount += 1;
+          continue;
+        }
+        if (buyerKey && !buyerName) {
+          updateReview(card.id, { warning: "Este CUIT es nuevo. Ingresá el nombre del comprador antes de guardar.", duplicate: false });
+          invalidCount += 1;
+          continue;
+        }
+        const duplicate = nextItems.some(item =>
+          item.name.trim().toLowerCase() === name.toLowerCase() &&
+          item.date === card.date &&
+          Math.abs(item.total - total) < 0.005,
+        );
+        if (duplicate && !forceIds.has(card.id)) {
+          updateReview(card.id, {
+            warning: "Ya hay un gasto igual (mismo comercio, fecha y total). Tocá “Guardar igual” si es otro.",
+            duplicate: true,
+          });
+          duplicateCount += 1;
+          continue;
+        }
+
+        const id = makeId();
+        let receiptFile = null;
+        if (card.url) {
+          try {
+            const imageResponse = await fetch(card.url);
+            if (!imageResponse.ok) throw new Error("No se pudo recuperar la imagen del comprobante.");
+            const imageBase64 = await readFileAsBase64(await imageResponse.blob());
+            receiptFile = await callDrive({ operation: "upload", expenseId: id, base64: imageBase64 });
+          } catch (error) {
+            updateReview(card.id, {
+              warning: `No se guardó el gasto porque no se pudo subir la foto a Drive. ${error.message || ""}`.trim(),
+              duplicate: false,
+            });
+            invalidCount += 1;
+            continue;
+          }
+        }
+
+        nextItems.push({
+          id,
+          name,
+          date: card.date,
+          total,
+          cat: card.cat,
+          invoiceType: card.invoiceType,
+          updatedAt: new Date().toISOString(),
+          ...(receiptFile ? {
+            receiptFileId: receiptFile.fileId,
+            receiptWebViewLink: receiptFile.webViewLink,
+          } : {}),
+          ...(buyerKey ? { buyerCuit: formatCuit(buyerKey), buyerName } : {}),
+          ...(card.source === "audio" || card.source === "manual" ? { source: card.source } : {}),
         });
-        duplicateCount += 1;
-        return;
+        if (buyerKey) learnedBuyerNames[buyerKey] = buyerName;
+        if (card.catTouched && card.cat !== card.initialCat) learnedRules.push({ name, cat: card.cat });
+        savedIds.push(card.id);
+        latestMonth = card.date.slice(0, 7);
       }
-      nextItems.push({
-        id: makeId(),
-        name,
-        date: card.date,
-        total,
-        cat: card.cat,
-        invoiceType: card.invoiceType,
-        ...(buyerKey ? { buyerCuit: formatCuit(buyerKey), buyerName } : {}),
-        ...(card.source === "audio" || card.source === "manual" ? { source: card.source } : {}),
-      });
-      if (buyerKey) learnedBuyerNames[buyerKey] = buyerName;
-      if (card.catTouched && card.cat !== card.initialCat) learnedRules.push({ name, cat: card.cat });
-      savedIds.push(card.id);
-      latestMonth = card.date.slice(0, 7);
-    });
 
-    if (savedIds.length) {
-      setItems(nextItems);
-      reviews.filter(card => savedIds.includes(card.id) && card.url).forEach(card => URL.revokeObjectURL(card.url));
-      setReviews(current => current.filter(card => !savedIds.includes(card.id)));
-      setMonth(latestMonth);
-      learnedRules.forEach(rule => applyRule(rule.name, rule.cat));
-      if (Object.keys(learnedBuyerNames).length) {
-        setBuyerNames(current => ({ ...current, ...learnedBuyerNames }));
+      if (savedIds.length) {
+        setItems(nextItems);
+        reviews.filter(card => savedIds.includes(card.id) && card.url).forEach(card => URL.revokeObjectURL(card.url));
+        setReviews(current => current.filter(card => !savedIds.includes(card.id)));
+        setMonth(latestMonth);
+        learnedRules.forEach(rule => applyRule(rule.name, rule.cat));
+        if (Object.keys(learnedBuyerNames).length) {
+          setBuyerNames(current => ({ ...current, ...learnedBuyerNames }));
+        }
       }
+      return { saved: savedIds.length, duplicateCount, invalidCount };
+    } finally {
+      setSaving(false);
     }
-    return { saved: savedIds.length, duplicateCount, invalidCount };
   }
 
-  function saveOneReview(card) {
-    saveReviewCards([card], card.duplicate ? new Set([card.id]) : new Set());
+  async function saveOneReview(card) {
+    await saveReviewCards([card], card.duplicate ? new Set([card.id]) : new Set());
   }
 
-  function saveAllReviews() {
-    const result = saveReviewCards(reviews);
+  async function saveAllReviews() {
+    const result = await saveReviewCards(reviews);
     say(
       `${result.saved} guardado(s)` +
       (result.duplicateCount ? `, ${result.duplicateCount} posible(s) repetido(s) sin guardar` : "") +
@@ -600,6 +829,7 @@ function App() {
   function deleteItem(id) {
     if (!window.confirm("¿Borrar este gasto?")) return;
     setItems(current => current.filter(item => item.id !== id));
+    setDeletedItemIds(current => current.includes(id) ? current : [...current, id]);
   }
 
   function openEdit(item) {
@@ -648,6 +878,7 @@ function App() {
           date: editValues.date,
           total,
           cat: editValues.cat,
+          updatedAt: new Date().toISOString(),
           ...(buyerKey ? { buyerCuit: formatCuit(buyerKey), buyerName } : { buyerCuit: "", buyerName: "" }),
         }
       : item));
@@ -665,7 +896,9 @@ function App() {
     }
     if (cleanName === oldName) return;
     setCategories(current => current.map(category => category === oldName ? cleanName : category));
-    setItems(current => current.map(item => item.cat === oldName ? { ...item, cat: cleanName } : item));
+    setItems(current => current.map(item => item.cat === oldName
+      ? { ...item, cat: cleanName, updatedAt: new Date().toISOString() }
+      : item));
     setMerchantRules(current => current.map(rule => rule.cat === oldName ? { ...rule, cat: cleanName } : rule));
     setBudgets(current => {
       if (current[oldName] === undefined) return current;
@@ -685,7 +918,9 @@ function App() {
   function deleteCategory(category) {
     if (!window.confirm(`¿Borrar “${category}”? Sus gastos pasan a “${FALLBACK}”.`)) return;
     setCategories(current => current.filter(value => value !== category));
-    setItems(current => current.map(item => item.cat === category ? { ...item, cat: FALLBACK } : item));
+    setItems(current => current.map(item => item.cat === category
+      ? { ...item, cat: FALLBACK, updatedAt: new Date().toISOString() }
+      : item));
     setMerchantRules(current => current.map(rule => rule.cat === category ? { ...rule, cat: FALLBACK } : rule));
     setBudgets(current => {
       const next = { ...current };
@@ -754,6 +989,7 @@ function App() {
         exportado: new Date().toISOString(),
         categorias: categories,
         gastos: items,
+        gastosEliminados: deletedItemIds,
         presupuestos: budgets,
         reglasComercio: merchantRules,
         compradoresCuit: buyerNames,
@@ -803,7 +1039,12 @@ function App() {
           date: item.date,
           total: Number(item.total),
           cat: String(item.cat || FALLBACK),
+          ...(item.updatedAt ? { updatedAt: String(item.updatedAt) } : {}),
           ...(item.invoiceType ? { invoiceType: String(item.invoiceType) } : {}),
+          ...(item.receiptFileId ? {
+            receiptFileId: String(item.receiptFileId),
+            receiptWebViewLink: String(item.receiptWebViewLink || ""),
+          } : {}),
           ...(isValidCuit(item.buyerCuit) ? {
             buyerCuit: formatCuit(item.buyerCuit),
             buyerName: String(item.buyerName || nextBuyerNames[cuitDigits(item.buyerCuit)] || ""),
@@ -828,6 +1069,15 @@ function App() {
       }
       setCategories(nextCategories);
       setItems(current => [...current, ...addedItems]);
+      const restoredIds = new Set(addedItems.map(item => item.id));
+      const importedDeletedIds = Array.isArray(data.gastosEliminados)
+        ? data.gastosEliminados.filter(id => typeof id === "string")
+        : [];
+      setDeletedItemIds(current => {
+        const next = new Set([...current, ...importedDeletedIds]);
+        restoredIds.forEach(id => next.delete(id));
+        return [...next];
+      });
       setBudgets(nextBudgets);
       setMerchantRules(nextRules);
       setBuyerNames(nextBuyerNames);
@@ -899,6 +1149,53 @@ function App() {
       return `${palette[index % palette.length]} ${start}% ${donutProgress}%`;
     });
 
+  if (authLoading) {
+    return (
+      <main className="app-shell auth-shell">
+        <section className="card auth-card" aria-live="polite">
+          <div className="brand-mark" aria-hidden="true">g.</div>
+          <h1>Conectando con tu cuenta</h1>
+          <p>Estamos verificando el acceso seguro a Gastos.</p>
+        </section>
+      </main>
+    );
+  }
+
+  if (!authEmail) {
+    return (
+      <main className="app-shell auth-shell">
+        <section className="card auth-card">
+          <div className="brand-mark" aria-hidden="true">g.</div>
+          <p className="eyebrow">ACCESO PRIVADO</p>
+          <h1>Ingresá a gasto.</h1>
+          <p>Usá una cuenta Google autorizada para consultar y sincronizar los comprobantes.</p>
+          {authError && <p className="auth-error" role="alert">{authError}</p>}
+          <a className="primary-button auth-button" href="/api/auth?mode=start">Continuar con Google</a>
+        </section>
+      </main>
+    );
+  }
+
+  if (!driveReady) {
+    return (
+      <main className="app-shell auth-shell">
+        <section className="card auth-card">
+          <div className="brand-mark" aria-hidden="true">g.</div>
+          <p className="eyebrow">DRIVE COMPARTIDO</p>
+          <h1>Conectando tus comprobantes</h1>
+          <p>{driveStatus === "loading" ? "Cargando los datos compartidos…" : "No pudimos conectar con el almacenamiento compartido."}</p>
+          {driveError && <p className="auth-error" role="alert">{driveError}</p>}
+          {driveStatus === "error" && (
+            <button type="button" className="primary-button auth-button" onClick={() => setDriveRetryCount(count => count + 1)}>
+              Reintentar conexión
+            </button>
+          )}
+          <button type="button" className="sec" onClick={signOut}>Cerrar sesión</button>
+        </section>
+      </main>
+    );
+  }
+
   return (
     <main className="app-shell">
       <div className="head">
@@ -908,7 +1205,13 @@ function App() {
           </span>
           <h1>gasto<span>.</span></h1>
         </div>
-        <button className="gear" aria-label="Ajustes" title="Ajustes" onClick={() => setSettingsOpen(open => !open)}>⚙</button>
+        <div className="account-controls">
+          <span className={`drive-status-badge${driveStatus === "error" ? " error" : ""}`} role="status">
+            {driveStatus === "syncing" ? "Sincronizando" : driveStatus === "error" ? "Error en Drive" : "Drive conectado"}
+          </span>
+          <button type="button" className="sign-out-button" onClick={signOut}>Salir</button>
+          <button className="gear" aria-label="Ajustes" title="Ajustes" onClick={() => setSettingsOpen(open => !open)}>⚙</button>
+        </div>
       </div>
 
       {settingsOpen && (
@@ -1106,7 +1409,7 @@ function App() {
         <section className="card review-section">
           <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
             <h2 style={{ margin: 0 }}>2. Revisá y guardá</h2>
-            <button onClick={saveAllReviews}>Guardar todos</button>
+            <button disabled={saving} onClick={saveAllReviews}>{saving ? "Guardando…" : "Guardar todos"}</button>
           </div>
           {reviews.map(card => (
             <div className="rc" key={card.id}>
@@ -1200,7 +1503,7 @@ function App() {
                   </div>
                 </div>
                 <div className="row" style={{ marginTop: 10 }}>
-                  <button onClick={() => saveOneReview(card)}>{card.duplicate ? "Guardar igual" : "Guardar"}</button>
+                  <button disabled={saving} onClick={() => saveOneReview(card)}>{saving ? "Guardando…" : card.duplicate ? "Guardar igual" : "Guardar"}</button>
                   <button className="sec" onClick={() => removeReview(card.id)}>Descartar</button>
                 </div>
               </div>
@@ -1368,6 +1671,7 @@ function App() {
                           <span>
                             {item.cat} · {shortDate(item.date)} · {item.source === "audio" ? "Audio sin comprobante" : item.source === "manual" ? "Carga manual" : item.invoiceType ? formatInvoiceType(item.invoiceType) : "Comprobante"}
                             {item.buyerCuit && <> · Comprador: {buyerNames[cuitDigits(item.buyerCuit)] || item.buyerName || "Sin nombre"} ({formatCuit(item.buyerCuit)})</>}
+                            {item.receiptWebViewLink && <> · <a className="receipt-drive-link" href={item.receiptWebViewLink} target="_blank" rel="noreferrer">Ver comprobante en Drive</a></>}
                           </span>
                         </div>
                         <strong className="movement-amount">{money(item.total)}</strong>

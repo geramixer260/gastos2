@@ -183,6 +183,19 @@ dialog { background: var(--card); color: var(--tx); border: 1px solid var(--bd);
   .head {
     border-radius: 0;
   }
+  .account-controls { display: flex; align-items: center; gap: 8px; }
+  .drive-status-badge { padding: 5px 8px; border-radius: 8px; background: #e8f7ef; color: #236449; font-size: .68rem; font-weight: 800; white-space: nowrap; }
+  .drive-status-badge.error { background: #fce4eb; color: var(--bad); }
+  .sign-out-button { padding: 7px 9px; border: 1px solid var(--bd); background: #fff; color: var(--mut); font-size: .74rem; font-weight: 700; }
+  .receipt-drive-link { color: #6039c9; font-weight: 700; text-decoration: underline; }
+  .auth-shell { display: grid; min-height: 100vh; place-items: center; padding: 24px; }
+  .auth-card { width: min(100%, 430px); margin: 0 !important; padding: 32px !important; text-align: center; }
+  .auth-card .brand-mark { width: 56px; height: 56px; margin: 0 auto 18px; border-radius: 17px; font-size: 1.35rem; font-weight: 800; }
+  .auth-card h1 { margin: 0 0 10px; color: var(--tx); font: 800 1.7rem/1.1 "Manrope", sans-serif; letter-spacing: -.04em; }
+  .auth-card p { color: var(--mut); }
+  .auth-card .eyebrow { color: #6240c0; }
+  .auth-card .auth-error { color: var(--bad); font-size: .86rem; }
+  .auth-card .auth-button { width: 100%; margin-top: 14px; text-decoration: none; }
   .bottom-nav {
     width: 100%;
   }
@@ -429,6 +442,9 @@ dialog::backdrop { background: rgba(36, 23, 59, .45); }
 @media (max-width: 560px) {
   .app-shell { padding-right: 14px; padding-left: 14px; }
   .head { height: 62px; }
+  .account-controls { gap: 5px; }
+  .drive-status-badge { padding: 4px 6px; font-size: .62rem; }
+  .sign-out-button { padding: 6px 7px; font-size: .68rem; }
   .dashboard-intro { align-items: flex-start; flex-direction: column; margin: 22px 0 16px; }
   .month-picker { width: 100%; }
   .dashboard-grid, .dashboard-aside { gap: 13px; }
