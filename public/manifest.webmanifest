@@ -1,12 +1,12 @@
 {
-  "name": "Gastos con tickets",
-  "short_name": "Gastos",
-  "description": "Registrá tus gastos sacando fotos de los tickets",
+  "name": "gasto. · Tus gastos",
+  "short_name": "gasto.",
+  "description": "Registrá tus gastos escaneando comprobantes o describiendo compras por voz",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#243462",
-  "theme_color": "#243462",
+  "background_color": "#f8f7fc",
+  "theme_color": "#7048eb",
   "lang": "es",
   "icons": [
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },

@@ -60,6 +60,7 @@ function initialRules() {
 
 const money = value => "$" + Number(value).toLocaleString("es-AR", { maximumFractionDigits: 2 });
 const today = () => new Date().toISOString().slice(0, 10);
+const shortDate = value => new Date(`${value}T12:00:00`).toLocaleDateString("es-AR", { day: "numeric", month: "short" }).replace(".", "");
 const makeId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const normalize = value => String(value ?? "").trim().toLowerCase();
 const findRule = (rules, name) => rules.find(rule => normalize(rule.name) === normalize(name));
@@ -147,7 +148,7 @@ function App() {
   const [filterCategory, setFilterCategory] = useState("*");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
-  const [activeTab, setActiveTab] = useState("tickets");
+  const [activeTab, setActiveTab] = useState("history");
   const [editing, setEditing] = useState(null);
   const [editValues, setEditValues] = useState(null);
   const cameraInput = useRef(null);
@@ -498,7 +499,7 @@ function App() {
         total,
         cat: card.cat,
         invoiceType: card.invoiceType,
-        ...(card.source === "audio" ? { source: "audio" } : {}),
+        ...(card.source === "audio" || card.source === "manual" ? { source: card.source } : {}),
       });
       if (card.catTouched && card.cat !== card.initialCat) learnedRules.push({ name, cat: card.cat });
       savedIds.push(card.id);
@@ -686,7 +687,7 @@ function App() {
           total: Number(item.total),
           cat: String(item.cat || FALLBACK),
           ...(item.invoiceType ? { invoiceType: String(item.invoiceType) } : {}),
-          ...(item.source === "audio" ? { source: "audio" } : {}),
+          ...(item.source === "audio" || item.source === "manual" ? { source: item.source } : {}),
         });
       });
       const nextBudgets = { ...budgets };
@@ -752,25 +753,54 @@ function App() {
     if (Number(budgets[category]) > 0 && !Object.hasOwn(categoriesByTotal, category)) categoriesByTotal[category] = 0;
   });
   const monthlyCategories = Object.entries(categoriesByTotal).sort((left, right) => right[1] - left[1]);
-  const maxCategoryTotal = Math.max(1, ...monthlyCategories.map(([, total]) => total));
-  const trendByMonth = {};
-  filteredItems.forEach(item => {
-    const key = item.date.slice(0, 7);
-    trendByMonth[key] = (trendByMonth[key] || 0) + item.total;
+  const chartMonths = Array.from({ length: 6 }, (_, index) => {
+    const [year, monthNumber] = selectedMonth.split("-").map(Number);
+    const date = new Date(year, monthNumber - 1 - (5 - index), 1);
+    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+    const total = items
+      .filter(item => item.date.slice(0, 7) === key)
+      .reduce((sum, item) => sum + item.total, 0);
+    return {
+      key,
+      label: new Intl.DateTimeFormat("es-AR", { month: "short" }).format(date).replace(".", ""),
+      total,
+    };
   });
-  const trend = Object.entries(trendByMonth).sort((left, right) => left[0].localeCompare(right[0]));
-  const maxTrendTotal = Math.max(1, ...trend.map(([, total]) => total));
+  const chartMax = Math.max(1, ...chartMonths.map(entry => entry.total));
+  const palette = ["#7048eb", "#ad91fb", "#44bfaa", "#f4bb61", "#f28a73", "#67a5e8"];
+  let donutProgress = 0;
+  const donutStops = monthlyCategories
+    .filter(([, total]) => total > 0)
+    .map(([, total], index) => {
+      const start = donutProgress;
+      donutProgress += total / (monthlyTotal || 1) * 100;
+      return `${palette[index % palette.length]} ${start}% ${donutProgress}%`;
+    });
 
   return (
     <main className="app-shell">
       <div className="head">
-        <h1>Gastos con tickets</h1>
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M7 3H3v4m14-4h4v4M3 17v4h4m14-4v4h-4M7 8h10M7 12h10m-10 4h6" /></svg>
+          </span>
+          <h1>gasto<span>.</span></h1>
+        </div>
         <button className="gear" aria-label="Ajustes" title="Ajustes" onClick={() => setSettingsOpen(open => !open)}>⚙</button>
       </div>
 
       {settingsOpen && (
-        <section className="card">
-          <h2>Ajustes</h2>
+        <div className="settings-backdrop" onMouseDown={event => {
+          if (event.target === event.currentTarget) setSettingsOpen(false);
+        }}>
+        <section className="card settings-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+          <div className="settings-heading">
+            <div>
+              <p className="eyebrow">PERSONALIZÁ TU EXPERIENCIA</p>
+              <h2 id="settings-title">Ajustes</h2>
+            </div>
+            <button className="icon-button" aria-label="Cerrar ajustes" onClick={() => setSettingsOpen(false)}>×</button>
+          </div>
           <label htmlFor="s-model" style={{ marginTop: 10 }}>Modelo</label>
           <input id="s-model" autoComplete="off" value={modelDraft} onChange={event => setModelDraft(event.target.value)} />
           <p className="empty" style={{ margin: "8px 0" }}>La clave de Gemini se configura en el servidor y no se guarda en este dispositivo.</p>
@@ -876,16 +906,24 @@ function App() {
             <button className="sec" onClick={() => setSettingsOpen(false)}>Cerrar</button>
           </div>
         </section>
+        </div>
       )}
 
       {activeTab === "tickets" && (
       <>
-      <section className="card">
-        <h2>1. Cargá tus tickets</h2>
-        <div className="row">
-          <button disabled={reading} onClick={() => cameraInput.current?.click()}>📷 Sacar foto</button>
-          <button className="sec" onClick={() => galleryInput.current?.click()}>🖼 Galería</button>
-          <button className="sec" onClick={() => { addReviewCard({}); say(""); }}>＋ A mano</button>
+      <section className="card upload-card">
+        <div className="upload-heading">
+          <div>
+            <p className="eyebrow">REGISTRO CON COMPROBANTE</p>
+            <h2>Escaneá tu compra</h2>
+            <p className="intro-copy">La IA completa los datos para que los revises antes de guardar.</p>
+          </div>
+          <span className="upload-art" aria-hidden="true">▤</span>
+        </div>
+        <div className="row upload-actions">
+          <button className="primary-button" disabled={reading} onClick={() => cameraInput.current?.click()}>📷 Sacar foto</button>
+          <button className="sec" onClick={() => galleryInput.current?.click()}>▧ Galería</button>
+          <button className="sec" onClick={() => { addReviewCard({ source: "manual" }); say(""); }}>＋ Carga manual</button>
         </div>
         <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden onChange={async event => {
           await addFiles(event.target.files);
@@ -916,7 +954,7 @@ function App() {
       </section>
 
       {reviews.length > 0 && (
-        <section className="card">
+        <section className="card review-section">
           <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
             <h2 style={{ margin: 0 }}>2. Revisá y guardá</h2>
             <button onClick={saveAllReviews}>Guardar todos</button>
@@ -966,6 +1004,8 @@ function App() {
                   <div className="full invoice-type">
                     {card.source === "audio"
                       ? <>Origen: <strong>Gasto por voz (sin comprobante)</strong></>
+                      : card.source === "manual"
+                        ? <>Origen: <strong>Carga manual</strong></>
                       : <>Tipo de comprobante: <strong>{formatInvoiceType(card.invoiceType)}</strong></>}
                   </div>
                 </div>
@@ -982,16 +1022,18 @@ function App() {
       )}
 
       {activeTab === "audio" && (
-      <section className="card">
-        <h2>Gasto por voz</h2>
-        <p className="empty">Contá qué compraste y cuánto pagaste. Al detener la grabación, la IA completará los datos para que los revises. Máximo 60 segundos.</p>
+      <section className="card audio-card">
+        <div className="audio-mark" aria-hidden="true">♫</div>
+        <p className="eyebrow">CAPTURA POR VOZ</p>
+        <h2>¿No te dieron comprobante?</h2>
+        <p className="intro-copy">Contá qué compraste y cuánto pagaste. La IA completará los datos para que los revises. Máximo 60 segundos.</p>
         {audioRecording && (
           <div className="recording-status" aria-hidden="true">
             Grabando {String(Math.floor(recordingSeconds / 60)).padStart(2, "0")}:{String(recordingSeconds % 60).padStart(2, "0")}
           </div>
         )}
-        <div className="row" style={{ marginTop: 12 }}>
-          <button disabled={reading || audioStarting || audioProcessing} onClick={audioRecording ? () => stopAudioRecording() : startAudioRecording}>
+        <div className="row audio-actions">
+          <button className="primary-button" disabled={reading || audioStarting || audioProcessing} onClick={audioRecording ? () => stopAudioRecording() : startAudioRecording}>
             {audioRecording ? "Detener y analizar" : audioStarting ? "Activando micrófono…" : audioProcessing ? "Analizando…" : "🎙 Grabar gasto"}
           </button>
           {audioRecording && <button className="sec" onClick={() => stopAudioRecording(true)}>Cancelar</button>}
@@ -1001,110 +1043,222 @@ function App() {
       )}
 
       {activeTab === "history" && (
-      <section className="card">
-        <div className="row" style={{ justifyContent: "space-between" }}>
-          <h2 style={{ margin: 0 }}>Resumen</h2>
-          <select aria-label="Mes" style={{ width: "auto" }} value={selectedMonth} onChange={event => setMonth(event.target.value)}>
-            {months.map(value => <option key={value} value={value}>{value}</option>)}
-          </select>
-        </div>
-        <div className="row" style={{ alignItems: "baseline" }}>
-          <div className="big">{money(monthlyTotal)}</div>
-          <div id="comparison">{comparison}</div>
-        </div>
-        {monthlyCategories.map(([category, total]) => {
-          const budget = Number(budgets[category]) || 0;
-          const width = budget ? Math.min(total / budget * 100, 100) : total / maxCategoryTotal * 100;
-          const color = budget && total >= budget ? "bad" : budget && total >= budget * 0.8 ? "warn" : "";
-          return (
-            <div className="bar" key={category}>
-              <div className="n">{category}</div>
-              <div className="t"><div className={`f ${color}`} style={{ width: `${width}%` }} /></div>
-              <div className="v">{budget ? `${money(total)} / ${money(budget)}` : money(total)}</div>
+        <>
+          <section className="dashboard-intro">
+            <div>
+              <p className="eyebrow"><span className="status-dot" /> RESUMEN PERSONAL</p>
+              <h2>Tus gastos</h2>
+              <p className="intro-copy">Llevá el control de lo que gastás, sin complicarte.</p>
             </div>
-          );
-        })}
-      </section>
-      )}
+            <label className="month-picker">
+              <span>Mes</span>
+              <select aria-label="Mes del resumen" value={selectedMonth} onChange={event => setMonth(event.target.value)}>
+                {months.map(value => <option key={value} value={value}>{value}</option>)}
+              </select>
+            </label>
+          </section>
 
-      {activeTab === "history" && (
-      <section className="card">
-        <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-          <h2 style={{ margin: 0 }}>Gastos</h2>
-          <button className="sec" onClick={() => {
-            const quote = value => `"${String(value).replace(/"/g, '""')}"`;
-            const csv = ["fecha,comercio,categoria,total", ...filteredItems.map(item =>
-              [item.date, quote(item.name), quote(item.cat), item.total].join(","),
-            )].join("\n");
-            download("gastos.csv", `\ufeff${csv}`, "text/csv;charset=utf-8");
-          }}>Exportar CSV</button>
-        </div>
-        <div className="filters">
-          <div>
-            <label htmlFor="filter-name">Comercio</label>
-            <input id="filter-name" placeholder="Buscar comercio" autoComplete="off" value={search} onChange={event => setSearch(event.target.value)} />
-          </div>
-          <div>
-            <label htmlFor="filter-cat">Categoría</label>
-            <select id="filter-cat" value={filterCategory} onChange={event => setFilterCategory(event.target.value)}>
-              <option value="*">Todas las categorías</option>
-              {categories.map(category => <option key={category} value={category}>{category}</option>)}
-            </select>
-          </div>
-          <div>
-            <label htmlFor="filter-from">Desde</label>
-            <input id="filter-from" type="date" value={dateFrom} onChange={event => setDateFrom(event.target.value)} />
-          </div>
-          <div>
-            <label htmlFor="filter-to">Hasta</label>
-            <input id="filter-to" type="date" value={dateTo} onChange={event => setDateTo(event.target.value)} />
-          </div>
-        </div>
-        <div className="row" style={{ justifyContent: "space-between" }}>
-          <strong>{filteredItems.length} gasto(s) · {money(filteredTotal)}</strong>
-          <button className="sec" onClick={() => {
-            setSearch("");
-            setFilterCategory("*");
-            setDateFrom("");
-            setDateTo("");
-          }}>Limpiar filtros</button>
-        </div>
-        <h3 style={{ marginTop: 14 }}>Gasto mes a mes</h3>
-        <div className="trend" aria-label="Gráfico de gasto mensual">
-          {trend.map(([trendMonth, total]) => (
-            <div className="trend-item" key={trendMonth} title={`${trendMonth}: ${money(total)}`}>
-              <div className="trend-value">{money(total)}</div>
-              <div className="trend-track">
-                <div className="trend-fill" style={{ height: `${total / maxTrendTotal * 100}%` }} />
+          <div className="dashboard-grid">
+            <section className="hero-card">
+              <div className="hero-decoration" aria-hidden="true">
+                <span className="hero-orbit" />
+                <span className="hero-receipt">
+                  <i /><i /><i /><b />
+                </span>
               </div>
-              <div>{trendMonth}</div>
-            </div>
-          ))}
-        </div>
-        <div className="tw">
-          <table>
-            <thead>
-              <tr><th>Fecha</th><th>Comercio</th><th>Categoría</th><th>Comprobante</th><th className="r">Total</th><th /></tr>
-            </thead>
-            <tbody>
-              {filteredItems.map(item => (
-                <tr key={item.id}>
-                  <td>{item.date}</td>
-                  <td>{item.name}</td>
-                  <td>{item.cat}</td>
-                  <td>{item.source === "audio" ? "Audio · sin comprobante" : item.invoiceType ? formatInvoiceType(item.invoiceType) : "—"}</td>
-                  <td className="r">{money(item.total)}</td>
-                  <td>
-                    <button className="sec" style={{ padding: "2px 8px" }} title="Editar" aria-label="Editar gasto" onClick={() => openEdit(item)}>✎</button>
-                    <button className="x" title="Borrar" aria-label="Borrar gasto" onClick={() => deleteItem(item.id)}>✕</button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {!filteredItems.length && <div className="empty">No hay gastos que coincidan con los filtros.</div>}
-      </section>
+              <div className="hero-copy">
+                <p className="hero-label">
+                  <span className="hero-label-icon" aria-hidden="true">⌑</span>
+                  Total del mes
+                </p>
+                <p className="hero-total">{money(monthlyTotal)} <span>ARS</span></p>
+              </div>
+              <div className="hero-comparison">
+                <span className={`comparison-pill ${difference > 0 ? "increase" : difference < 0 ? "decrease" : "neutral"}`}>
+                  {difference > 0 ? "↗" : difference < 0 ? "↘" : "→"} {comparison}
+                </span>
+                <span>vs. mes anterior</span>
+              </div>
+            </section>
+
+            <section className="dashboard-card category-card">
+              <div className="section-heading">
+                <div>
+                  <h3>Por categoría</h3>
+                  <p>Distribución de este mes</p>
+                </div>
+                <span className="heading-icon" aria-hidden="true">◉</span>
+              </div>
+              {monthlyTotal > 0 ? (
+                <div className="category-overview">
+                  <div
+                    className="category-donut"
+                    role="img"
+                    aria-label={`Gastos por categoría. Total ${money(monthlyTotal)}`}
+                    style={{ background: `conic-gradient(${donutStops.join(", ")})` }}
+                  >
+                    <div className="donut-center">
+                      <strong>{monthlyCategories.filter(([, total]) => total > 0).length}</strong>
+                      <span>categorías</span>
+                    </div>
+                  </div>
+                  <div className="category-legend">
+                    {monthlyCategories.filter(([, total]) => total > 0).map(([category, total], index) => (
+                      <div className="legend-row" key={category}>
+                        <span className="legend-dot" style={{ background: palette[index % palette.length] }} />
+                        <span className="legend-name">{category}</span>
+                        <strong>{money(total)}</strong>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="empty-dashboard">Todavía no hay gastos registrados en este mes.</div>
+              )}
+            </section>
+
+            <section className="dashboard-card movements-card">
+              <div className="section-heading movements-heading">
+                <div>
+                  <h3>Movimientos</h3>
+                  <p>{filteredItems.length} gasto(s) registrado(s)</p>
+                </div>
+                <button className="control-button" onClick={() => {
+                  const quote = value => `"${String(value).replace(/"/g, '""')}"`;
+                  const csv = ["fecha,comercio,categoria,total", ...filteredItems.map(item =>
+                    [item.date, quote(item.name), quote(item.cat), item.total].join(","),
+                  )].join("\n");
+                  download("gastos.csv", `\ufeff${csv}`, "text/csv;charset=utf-8");
+                }}>
+                  <span aria-hidden="true">⇩</span> Exportar CSV
+                </button>
+              </div>
+              <div className="movement-filters">
+                <label className="search-field">
+                  <span aria-hidden="true">⌕</span>
+                  <input id="filter-name" placeholder="Buscar por comercio..." autoComplete="off" value={search} onChange={event => setSearch(event.target.value)} />
+                </label>
+                <select id="filter-cat" aria-label="Filtrar por categoría" value={filterCategory} onChange={event => setFilterCategory(event.target.value)}>
+                  <option value="*">Todas las categorías</option>
+                  {categories.map(category => <option key={category} value={category}>{category}</option>)}
+                </select>
+                <label className="date-filter">
+                  <span>Desde</span>
+                  <input id="filter-from" aria-label="Desde" type="date" value={dateFrom} onChange={event => setDateFrom(event.target.value)} />
+                </label>
+                <label className="date-filter">
+                  <span>Hasta</span>
+                  <input id="filter-to" aria-label="Hasta" type="date" value={dateTo} onChange={event => setDateTo(event.target.value)} />
+                </label>
+              </div>
+              <div className="movement-total">
+                <span>{filteredItems.length} resultado(s)</span>
+                <strong>{money(filteredTotal)}</strong>
+                {(search || filterCategory !== "*" || dateFrom || dateTo) && (
+                  <button className="text-button" onClick={() => {
+                    setSearch("");
+                    setFilterCategory("*");
+                    setDateFrom("");
+                    setDateTo("");
+                  }}>Limpiar filtros</button>
+                )}
+              </div>
+              {filteredItems.length ? (
+                <div className="movement-list">
+                  {filteredItems.map(item => {
+                    const categoryIndex = Math.max(0, categories.indexOf(item.cat));
+                    const color = palette[categoryIndex % palette.length];
+                    return (
+                      <article className="movement-row" key={item.id}>
+                        <span className="movement-category" style={{ color, background: `${color}1c` }}>
+                          {item.cat.slice(0, 1).toUpperCase()}
+                        </span>
+                        <div className="movement-description">
+                          <strong>{item.name}</strong>
+                          <span>{item.cat} · {shortDate(item.date)} · {item.source === "audio" ? "Audio sin comprobante" : item.source === "manual" ? "Carga manual" : item.invoiceType ? formatInvoiceType(item.invoiceType) : "Comprobante"}</span>
+                        </div>
+                        <strong className="movement-amount">{money(item.total)}</strong>
+                        <div className="movement-actions">
+                          <button className="icon-button small" title="Editar gasto" aria-label={`Editar ${item.name}`} onClick={() => openEdit(item)}>✎</button>
+                          <button className="icon-button small danger" title="Borrar gasto" aria-label={`Borrar ${item.name}`} onClick={() => deleteItem(item.id)}>×</button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="empty-dashboard">No encontramos movimientos. Probá cambiar la búsqueda o los filtros.</div>
+              )}
+            </section>
+
+            <aside className="dashboard-aside">
+              <section className="dashboard-card budget-card">
+                <div className="section-heading">
+                  <div>
+                    <h3>Presupuestos</h3>
+                    <p>Límites del mes</p>
+                  </div>
+                  <button className="text-button" onClick={() => setSettingsOpen(true)}>Gestionar</button>
+                </div>
+                {categories.filter(category => category !== FALLBACK && Number(budgets[category]) > 0).length ? (
+                  <div className="budget-list">
+                    {categories.filter(category => category !== FALLBACK && Number(budgets[category]) > 0).map((category, index) => {
+                      const spent = categoriesByTotal[category] || 0;
+                      const limit = Number(budgets[category]);
+                      const progress = spent / limit;
+                      const tone = progress >= 1 ? "over" : progress >= 0.8 ? "near" : "";
+                      return (
+                        <div className="budget-item" key={category}>
+                          <div className="budget-label">
+                            <strong>{category}</strong>
+                            {tone && <span className={`budget-status ${tone}`}>{progress >= 1 ? "Superado" : "Cerca del límite"}</span>}
+                            <span className="budget-value">{money(spent)} <small>/ {money(limit)}</small></span>
+                          </div>
+                          <div className="budget-track">
+                            <span className={tone} style={{ width: `${Math.min(progress * 100, 100)}%`, background: tone ? undefined : palette[index % palette.length] }} />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="empty-dashboard compact">
+                    Todavía no definiste presupuestos.
+                    <button className="text-button" onClick={() => setSettingsOpen(true)}>Crear un límite</button>
+                  </div>
+                )}
+              </section>
+
+              <section className="dashboard-card trend-card">
+                <div className="section-heading">
+                  <div>
+                    <h3>Evolución mensual</h3>
+                    <p>Últimos seis meses</p>
+                  </div>
+                  <span className="heading-icon" aria-hidden="true">↗</span>
+                </div>
+                <div className="trend-chart" aria-label="Gráfico de gasto de los últimos seis meses">
+                  {chartMonths.map(entry => (
+                    <button
+                      type="button"
+                      className={`trend-column${entry.key === selectedMonth ? " selected" : ""}`}
+                      key={entry.key}
+                      title={`${entry.key}: ${money(entry.total)}`}
+                      aria-label={`${entry.key}: ${money(entry.total)}`}
+                      aria-pressed={entry.key === selectedMonth}
+                      onClick={() => setMonth(entry.key)}
+                    >
+                      <span className="trend-bar-track">
+                        <span style={{ height: `${entry.total ? Math.max(6, entry.total / chartMax * 100) : 3}%` }} />
+                      </span>
+                      <span className="trend-month">{entry.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            </aside>
+          </div>
+        </>
       )}
 
       <nav className="bottom-nav" aria-label="Navegacion principal">
