@@ -235,6 +235,11 @@ dialog { background: var(--card); color: var(--tx); border: 1px solid var(--bd);
 .head h1 { color: var(--tx); font: 800 1.45rem/1 "Manrope", sans-serif; letter-spacing: -.06em; }
 .head h1 span { color: var(--ac); }
 .gear { width: 42px; height: 42px; color: var(--ac); background: #f0eaff; border-radius: 13px; box-shadow: none; }
+.account-controls { display: flex; min-width: 0; align-items: center; justify-content: flex-end; gap: 10px; }
+.drive-status-badge { flex: none; padding: 6px 10px; border-radius: 9px; background: #e8f7ef; color: #236449; font-size: .75rem; font-weight: 800; white-space: nowrap; }
+.drive-status-badge.error { background: #fce4eb; color: var(--bad); }
+.account-name { max-width: 190px; overflow: hidden; color: var(--mut); font-size: .78rem; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.sign-out-button { flex: none; padding: 8px 12px; border: 1px solid var(--bd); background: #fff; color: var(--mut); font-size: .78rem; font-weight: 700; }
 
 h2, h3 { font-family: "Manrope", "DM Sans", sans-serif; font-weight: 800; letter-spacing: -.035em; }
 button, select, input, textarea { font-family: inherit; }
