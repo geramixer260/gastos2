@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import {
   cuitDigits,
   dateTime,
@@ -24,14 +25,14 @@ function iconForCategory(category) {
 
 export default function MovementRow({
   item,
-  expanded,
   categories,
   palette,
   buyerNames,
-  onToggle,
   onEdit,
   onDelete,
 }) {
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const dialogRef = useRef(null);
   const categoryIndex = Math.max(0, categories.indexOf(item.cat));
   const color = palette[categoryIndex % palette.length];
   const sourceLabel = item.source === "audio"
@@ -41,100 +42,90 @@ export default function MovementRow({
       : item.invoiceType
         ? formatInvoiceType(item.invoiceType)
         : "Comprobante";
-  const uploadedBy = item.uploadedByName || "No registrado";
+  const buyerName = buyerNames[cuitDigits(item.buyerCuit)] || item.buyerName || "Sin nombre";
 
-  function toggleFromKeyboard(event) {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      onToggle(item.id);
-    }
-  }
+  useEffect(() => {
+    if (detailsOpen && !dialogRef.current?.open) dialogRef.current?.showModal();
+    if (!detailsOpen && dialogRef.current?.open) dialogRef.current.close();
+  }, [detailsOpen]);
 
   return (
-    <article
-      className={`movement-row${expanded ? " expanded" : ""}`}
-      role="button"
-      tabIndex={0}
-      aria-expanded={expanded}
-      onClick={() => onToggle(item.id)}
-      onKeyDown={toggleFromKeyboard}
-    >
-      <div className="movement-summary">
-        <span className="movement-category" style={{ color, background: `${color}1c` }}>
-          <Icon name={iconForCategory(item.cat)} size={19} />
-        </span>
-        <div className="movement-description">
-          <strong>{item.name}</strong>
-          <span>{item.cat} · {shortDate(item.date)}</span>
+    <>
+      <article className="movement-row">
+        <button
+          type="button"
+          className="movement-summary"
+          aria-label={`Ver detalles de ${item.name}`}
+          aria-haspopup="dialog"
+          onClick={() => setDetailsOpen(true)}
+        >
+          <span className="movement-category" style={{ color, background: `${color}1c` }}>
+            <Icon name={iconForCategory(item.cat)} size={19} />
+          </span>
+          <span className="movement-description">
+            <strong>{item.name}</strong>
+            <span>{item.cat} · {shortDate(item.date)}</span>
+          </span>
+          <span className="movement-amount">{money(item.total)}</span>
+          <span className="movement-chevron" aria-hidden="true">⌕</span>
+        </button>
+        <div className="movement-actions">
+          <button
+            type="button"
+            className="icon-button small"
+            title="Editar gasto"
+            aria-label={`Editar ${item.name}`}
+            onClick={() => onEdit(item)}
+          >✎</button>
+          <button
+            type="button"
+            className="icon-button small danger"
+            title="Borrar gasto"
+            aria-label={`Borrar ${item.name}`}
+            onClick={() => onDelete(item.id)}
+          >×</button>
         </div>
-        <strong className="movement-amount">{money(item.total)}</strong>
-        <span className="movement-chevron" aria-hidden="true">{expanded ? "⌃" : "⌄"}</span>
-      </div>
-      <div className="movement-actions">
-        <button
-          className="icon-button small"
-          title="Editar gasto"
-          aria-label={`Editar ${item.name}`}
-          onClick={event => {
-            event.stopPropagation();
-            onEdit(item);
-          }}
-        >✎</button>
-        <button
-          className="icon-button small danger"
-          title="Borrar gasto"
-          aria-label={`Borrar ${item.name}`}
-          onClick={event => {
-            event.stopPropagation();
-            onDelete(item.id);
-          }}
-        >×</button>
-      </div>
-      {expanded && (
-        <div className="movement-details" onClick={event => event.stopPropagation()}>
-          <div>
-            <span>Comercio / servicio</span>
-            <strong>{item.name || "Sin nombre"}</strong>
-          </div>
-          <div>
-            <span>Fecha del gasto</span>
-            <strong>{shortDate(item.date)}</strong>
-          </div>
-          <div>
-            <span>Categoría</span>
-            <strong>{item.cat}</strong>
-          </div>
-          <div>
-            <span>Total</span>
-            <strong>{money(item.total)}</strong>
-          </div>
-          <div>
-            <span>Origen</span>
-            <strong>{sourceLabel}</strong>
-          </div>
-          <div>
-            <span>Subido por</span>
-            <strong>
-              {uploadedBy}{item.uploadedByEmail ? ` · ${item.uploadedByEmail}` : ""}
-            </strong>
-          </div>
-          {item.uploadedAt && (
+      </article>
+
+      <dialog
+        ref={dialogRef}
+        className="movement-dialog"
+        aria-labelledby={`movement-dialog-title-${item.id}`}
+        onClose={() => setDetailsOpen(false)}
+        onClick={event => {
+          if (event.target === event.currentTarget) event.currentTarget.close();
+        }}
+      >
+        <div className="movement-dialog-heading">
+          <div className="movement-dialog-title">
+            <span className="movement-category" style={{ color, background: `${color}1c` }}>
+              <Icon name={iconForCategory(item.cat)} size={19} />
+            </span>
             <div>
-              <span>Fecha de subida</span>
-              <strong>{dateTime(item.uploadedAt)}</strong>
+              <h2 id={`movement-dialog-title-${item.id}`}>{item.name || "Sin nombre"}</h2>
+              <p>{item.cat} · {money(item.total)}</p>
             </div>
-          )}
-          {item.buyerCuit && (
-            <div>
-              <span>Comprador</span>
-              <strong>
-                {buyerNames[cuitDigits(item.buyerCuit)] || item.buyerName || "Sin nombre"} · {formatCuit(item.buyerCuit)}
-              </strong>
-            </div>
-          )}
-          {item.receiptWebViewLink && (
-            <div className="movement-detail-link">
-              <span>Comprobante</span>
+          </div>
+          <button
+            type="button"
+            className="icon-button movement-dialog-close"
+            aria-label="Cerrar detalles"
+            onClick={() => dialogRef.current?.close()}
+          >×</button>
+        </div>
+        <div className="movement-dialog-grid">
+          <Detail label="Comercio" value={item.name || "Sin nombre"} />
+          <Detail label="Categoría" value={item.cat} />
+          <Detail label="Total" value={money(item.total)} />
+          <Detail label="Origen" value={sourceLabel} />
+          <Detail label="Fecha del gasto" value={shortDate(item.date)} />
+          <Detail label="Comprador" value={buyerName} />
+          <Detail label="CUIT" value={item.buyerCuit ? formatCuit(item.buyerCuit) : "No registrado"} />
+          <Detail label="Fecha de subida" value={item.uploadedAt ? dateTime(item.uploadedAt) : "No registrada"} />
+          <Detail label="Subido por" value={item.uploadedByName || "No registrado"} />
+          <div className="movement-detail-card movement-detail-receipt">
+            <span>Comprobante</span>
+            {item.receiptWebViewLink ? (
               <a
                 className="receipt-drive-link"
                 href={item.receiptWebViewLink}
@@ -143,10 +134,21 @@ export default function MovementRow({
               >
                 Abrir foto en Drive
               </a>
-            </div>
-          )}
+            ) : (
+              <strong>No disponible</strong>
+            )}
+          </div>
         </div>
-      )}
-    </article>
+      </dialog>
+    </>
+  );
+}
+
+function Detail({ label, value }) {
+  return (
+    <div className="movement-detail-card">
+      <span>{label}</span>
+      <strong>{value}</strong>
+    </div>
   );
 }

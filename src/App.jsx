@@ -83,7 +83,6 @@ function App() {
   const [filterCategory, setFilterCategory] = useState("*");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
-  const [expandedMovementIds, setExpandedMovementIds] = useState([]);
   const [activeTab, setActiveTab] = useState("history");
   const [editing, setEditing] = useState(null);
   const [editValues, setEditValues] = useState(null);
@@ -1629,13 +1628,9 @@ function App() {
                     <MovementRow
                       key={item.id}
                       item={item}
-                      expanded={expandedMovementIds.includes(item.id)}
                       categories={categories}
                       palette={palette}
                       buyerNames={buyerNames}
-                      onToggle={id => setExpandedMovementIds(current =>
-                        current.includes(id) ? current.filter(expandedId => expandedId !== id) : [...current, id]
-                      )}
                       onEdit={openEdit}
                       onDelete={deleteItem}
                     />
