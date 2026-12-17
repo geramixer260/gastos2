@@ -4,8 +4,23 @@ import {
   formatCuit,
   formatInvoiceType,
   money,
+  normalize,
   shortDate,
 } from "../lib/format";
+import Icon from "./Icon";
+
+function iconForCategory(category) {
+  const name = normalize(category);
+  if (/supermercado|mercado|compras|grocer/.test(name)) return "groceries";
+  if (/comida|gastronom|restaurante|cafe|caf[eé]/.test(name)) return "food";
+  if (/transporte|combustible|nafta|auto|veh[ií]culo/.test(name)) return /combustible|nafta/.test(name) ? "utility" : "car";
+  if (/farmacia|salud|m[eé]dic/.test(name)) return "medical";
+  if (/hogar|casa|alquiler/.test(name)) return "home";
+  if (/ropa|indumentaria/.test(name)) return "bag";
+  if (/servicio|luz|gas|internet/.test(name)) return "utility";
+  if (/ocio|entretenimiento|cine/.test(name)) return "ticket";
+  return "receipt";
+}
 
 export default function MovementRow({
   item,
@@ -46,7 +61,7 @@ export default function MovementRow({
     >
       <div className="movement-summary">
         <span className="movement-category" style={{ color, background: `${color}1c` }}>
-          {item.cat.slice(0, 1).toUpperCase()}
+          <Icon name={iconForCategory(item.cat)} size={19} />
         </span>
         <div className="movement-description">
           <strong>{item.name}</strong>

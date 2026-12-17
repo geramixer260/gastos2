@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import CategorySelect from "./components/CategorySelect";
+import Icon from "./components/Icon";
 import MovementRow from "./components/MovementRow";
 import { readFileAsBase64, shrinkImage } from "./lib/files";
 import {
@@ -1447,11 +1448,13 @@ function App() {
 
             <section className="dashboard-card category-card">
               <div className="section-heading">
-                <div>
-                  <h3>Por categoría</h3>
-                  <p>Distribución de este mes</p>
+                <div className="section-heading-title">
+                  <span className="heading-icon"><Icon name="pie" size={20} /></span>
+                  <div>
+                    <h3>Por categoría</h3>
+                    <p>Distribución de este mes</p>
+                  </div>
                 </div>
-                <span className="heading-icon" aria-hidden="true">◉</span>
               </div>
               {monthlyTotal > 0 ? (
                 <div className="category-overview">
@@ -1483,9 +1486,12 @@ function App() {
 
             <section className="dashboard-card movements-card">
               <div className="section-heading movements-heading">
-                <div>
+                <div className="section-heading-title">
+                  <span className="heading-icon"><Icon name="receipt" size={20} /></span>
+                  <div>
                   <h3>Movimientos</h3>
                   <p>{filteredItems.length} gasto(s) registrado(s)</p>
+                  </div>
                 </div>
                 <button className="control-button" onClick={() => {
                   const quote = value => `"${String(value).replace(/"/g, '""')}"`;
@@ -1494,24 +1500,27 @@ function App() {
                   )].join("\n");
                   download("gastos.csv", `\ufeff${csv}`, "text/csv;charset=utf-8");
                 }}>
-                  <span aria-hidden="true">⇩</span> Exportar CSV
+                  <Icon name="download" size={17} /> Exportar CSV
                 </button>
               </div>
               <div className="movement-filters">
                 <label className="search-field">
-                  <span aria-hidden="true">⌕</span>
+                  <Icon name="search" size={18} />
                   <input id="filter-name" placeholder="Buscar por comercio..." autoComplete="off" value={search} onChange={event => setSearch(event.target.value)} />
                 </label>
-                <select id="filter-cat" aria-label="Filtrar por categoría" value={filterCategory} onChange={event => setFilterCategory(event.target.value)}>
-                  <option value="*">Todas las categorías</option>
-                  {categories.map(category => <option key={category} value={category}>{category}</option>)}
-                </select>
+                <label className="category-filter">
+                  <Icon name="filter" size={17} />
+                  <select id="filter-cat" aria-label="Filtrar por categoría" value={filterCategory} onChange={event => setFilterCategory(event.target.value)}>
+                    <option value="*">Todas las categorías</option>
+                    {categories.map(category => <option key={category} value={category}>{category}</option>)}
+                  </select>
+                </label>
                 <label className="date-filter">
-                  <span>Desde</span>
+                  <span><Icon name="calendar" size={13} /> Desde</span>
                   <input id="filter-from" aria-label="Desde" type="date" value={dateFrom} onChange={event => setDateFrom(event.target.value)} />
                 </label>
                 <label className="date-filter">
-                  <span>Hasta</span>
+                  <span><Icon name="calendar" size={13} /> Hasta</span>
                   <input id="filter-to" aria-label="Hasta" type="date" value={dateTo} onChange={event => setDateTo(event.target.value)} />
                 </label>
               </div>
@@ -1553,9 +1562,12 @@ function App() {
             <aside className="dashboard-aside">
               <section className="dashboard-card budget-card">
                 <div className="section-heading">
-                  <div>
+                  <div className="section-heading-title">
+                    <span className="heading-icon"><Icon name="target" size={20} /></span>
+                    <div>
                     <h3>Presupuestos</h3>
                     <p>Límites del mes</p>
+                    </div>
                   </div>
                   <button className="text-button" onClick={() => setSettingsOpen(true)}>Gestionar</button>
                 </div>
@@ -1590,11 +1602,13 @@ function App() {
 
               <section className="dashboard-card trend-card">
                 <div className="section-heading">
-                  <div>
+                  <div className="section-heading-title">
+                    <span className="heading-icon"><Icon name="chart" size={20} /></span>
+                    <div>
                     <h3>Evolución mensual</h3>
                     <p>Últimos seis meses</p>
+                    </div>
                   </div>
-                  <span className="heading-icon" aria-hidden="true">↗</span>
                 </div>
                 <div className="trend-chart" aria-label="Gráfico de gasto de los últimos seis meses">
                   {chartMonths.map(entry => (
