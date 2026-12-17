@@ -75,7 +75,7 @@ module.exports = async function handler(req, res) {
     const stateCookie = serializeCookie("gastos2_oauth_state", "", 0, "/api/auth");
     res.setHeader("Set-Cookie", [sessionCookie, stateCookie]);
     res.statusCode = 302;
-    res.setHeader("Location", `${getAppBaseUrl()}/`);
+    res.setHeader("Location", `${getAppBaseUrl()}/app`);
     return res.end();
   } catch (error) {
     clearCookie(res, "gastos2_oauth_state", "/api/auth");
