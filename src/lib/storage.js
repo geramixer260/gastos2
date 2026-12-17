@@ -107,8 +107,12 @@ export function mergeSharedSnapshots(local = {}, remote = {}) {
     .filter(rule => rule && typeof rule.name === "string" && typeof rule.cat === "string")
     .forEach(rule => rulesByName.set(normalize(rule.name), rule));
 
-  const localBudgets = local.budgets && typeof local.budgets === "object" ? local.budgets : {};
-  const remoteBudgets = remote.budgets && typeof remote.budgets === "object" ? remote.budgets : {};
+  const localBudgets = local.budgets && typeof local.budgets === "object" && !Array.isArray(local.budgets)
+    ? local.budgets
+    : {};
+  const remoteBudgets = remote.budgets && typeof remote.budgets === "object" && !Array.isArray(remote.budgets)
+    ? remote.budgets
+    : null;
   const localBuyerNames = local.buyerNames && typeof local.buyerNames === "object" ? local.buyerNames : {};
   const remoteBuyerNames = remote.buyerNames && typeof remote.buyerNames === "object" ? remote.buyerNames : {};
 
@@ -118,11 +122,12 @@ export function mergeSharedSnapshots(local = {}, remote = {}) {
     ),
     deletedItemIds,
     categories: [...new Set([
-      ...(Array.isArray(local.categories) ? local.categories : []),
-      ...(Array.isArray(remote.categories) ? remote.categories : []),
+      ...(Array.isArray(remote.categories)
+        ? remote.categories
+        : Array.isArray(local.categories) ? local.categories : []),
       FALLBACK,
     ])],
-    budgets: { ...localBudgets, ...remoteBudgets },
+    budgets: { ...(remoteBudgets || localBudgets) },
     merchantRules: [...rulesByName.values()],
     buyerNames: { ...localBuyerNames, ...remoteBuyerNames },
   };

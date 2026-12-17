@@ -77,8 +77,14 @@ function mergeSnapshots(remote = {}, incoming = {}) {
     updatedAt: new Date().toISOString(),
     items: mergeItems(remote.items, incoming.items, deletedItemIds),
     deletedItemIds: [...deletedItemIds],
-    categories: uniqueStrings(remote.categories, incoming.categories),
-    budgets: { ...(remote.budgets || {}), ...(incoming.budgets || {}) },
+    categories: Array.isArray(incoming.categories)
+      ? uniqueStrings(incoming.categories)
+      : uniqueStrings(remote.categories),
+    budgets: incoming.budgets && typeof incoming.budgets === "object" && !Array.isArray(incoming.budgets)
+      ? incoming.budgets
+      : remote.budgets && typeof remote.budgets === "object" && !Array.isArray(remote.budgets)
+        ? remote.budgets
+        : {},
     merchantRules: rules,
     buyerNames: { ...(remote.buyerNames || {}), ...(incoming.buyerNames || {}) },
   };
