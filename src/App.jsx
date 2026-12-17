@@ -1026,7 +1026,7 @@ function App() {
         <section className="card auth-card" aria-live="polite">
           <div className="brand-mark" aria-hidden="true">g.</div>
           <h1>Conectando con tu cuenta</h1>
-          <p>Estamos verificando el acceso seguro a Gastos.</p>
+          <p>Estamos verificando el acceso seguro a Pumpster.</p>
         </section>
       </main>
     );
@@ -1038,7 +1038,7 @@ function App() {
         <section className="card auth-card">
           <div className="brand-mark" aria-hidden="true">g.</div>
           <p className="eyebrow">ACCESO PRIVADO</p>
-          <h1>Ingresá a gasto.</h1>
+          <h1>Ingresá a Pumpster.</h1>
           <p>Usá una cuenta Google autorizada para consultar y sincronizar los comprobantes.</p>
           {authError && <p className="auth-error" role="alert">{authError}</p>}
           <a className="primary-button auth-button" href="/api/auth?mode=start">Continuar con Google</a>
@@ -1074,7 +1074,7 @@ function App() {
           <span className="brand-mark" aria-hidden="true">
             <svg viewBox="0 0 24 24"><path d="M7 3H3v4m14-4h4v4M3 17v4h4m14-4v4h-4M7 8h10M7 12h10m-10 4h6" /></svg>
           </span>
-          <h1>gasto<span>.</span></h1>
+          <h1>Pumpster</h1>
         </div>
         <div className="account-controls">
           <span className={`drive-status-badge${driveStatus === "error" ? " error" : ""}`} role="status">

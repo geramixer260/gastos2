@@ -1,6 +1,6 @@
 {
-  "name": "gasto. · Tus gastos",
-  "short_name": "gasto.",
+  "name": "Pumpster · Gestión de gastos",
+  "short_name": "Pumpster",
   "description": "Registrá tus gastos escaneando comprobantes o describiendo compras por voz",
   "start_url": "./",
   "scope": "./",
