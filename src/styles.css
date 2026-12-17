@@ -442,6 +442,8 @@ label { color: #514762; font-size: .82rem; font-weight: 700; }
 .audio-mark { display: grid; width: 58px; height: 58px; margin-bottom: 18px; place-items: center; border-radius: 17px; background: var(--ac); color: #fff; font-size: 1.8rem; }
 .audio-actions { margin-top: 20px; }
 .audio-card .message { margin-top: 16px; }
+.auth-legal-links { display: flex; justify-content: center; gap: 18px; margin-top: 20px; font-size: .78rem; }
+.auth-legal-links a { color: var(--mut); text-decoration: underline; text-underline-offset: 3px; }
 
 .settings-backdrop { position: fixed; z-index: 50; inset: 0; display: grid; place-items: center; overflow: auto; padding: 20px; background: rgba(36, 23, 59, .45); }
 .settings-card { width: min(100%, 700px); max-height: min(90vh, 900px); overflow: auto; margin: auto !important; padding: 24px; border: 1px solid #e8e3f0; border-radius: 26px !important; box-shadow: 0 20px 70px rgba(36, 23, 59, .22) !important; }

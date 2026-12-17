@@ -1042,6 +1042,10 @@ function App() {
           <p>Usá una cuenta Google autorizada para consultar y sincronizar los comprobantes.</p>
           {authError && <p className="auth-error" role="alert">{authError}</p>}
           <a className="primary-button auth-button" href="/api/auth?mode=start">Continuar con Google</a>
+          <nav className="auth-legal-links" aria-label="Información legal">
+            <a href="/privacy">Privacidad</a>
+            <a href="/conditions">Condiciones de uso</a>
+          </nav>
         </section>
       </main>
     );

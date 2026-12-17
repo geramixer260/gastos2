@@ -1,0 +1,57 @@
+:root {
+  color-scheme: light;
+  --bg: #f8f7fc;
+  --card: #fff;
+  --tx: #241a37;
+  --mut: #665e75;
+  --bd: #ebe8f2;
+  --ac: #7048eb;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--tx);
+  font: 16px/1.65 "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+.legal-shell {
+  width: min(100% - 32px, 860px);
+  margin: 0 auto;
+  padding: 28px 0 48px;
+}
+
+.legal-header, .legal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.legal-header { margin-bottom: 24px; }
+.legal-brand { color: var(--tx); font: 800 1.35rem/1 "Manrope", sans-serif; text-decoration: none; }
+.legal-brand span { color: var(--ac); }
+.legal-back { color: var(--ac); font-size: .9rem; font-weight: 700; text-decoration: none; }
+.legal-card { padding: clamp(22px, 5vw, 48px); border: 1px solid var(--bd); border-radius: 24px; background: var(--card); box-shadow: 0 12px 40px rgba(36, 23, 59, .07); }
+.legal-eyebrow { margin: 0 0 8px; color: var(--ac); font-size: .75rem; font-weight: 800; letter-spacing: .09em; }
+h1, h2 { font-family: "Manrope", sans-serif; line-height: 1.2; }
+h1 { margin: 0; font-size: clamp(1.8rem, 5vw, 2.45rem); letter-spacing: -.04em; }
+h2 { margin: 30px 0 8px; font-size: 1.15rem; }
+.legal-updated { margin: 10px 0 26px; color: var(--mut); font-size: .88rem; }
+.legal-intro { color: #514762; font-size: 1.02rem; }
+p, li { color: #514762; }
+ul { padding-left: 22px; }
+li + li { margin-top: 6px; }
+a { color: #6039c9; }
+.legal-footer { flex-wrap: wrap; margin-top: 20px; color: var(--mut); font-size: .82rem; }
+.legal-footer nav { display: flex; flex-wrap: wrap; gap: 14px; }
+.legal-footer a { font-weight: 700; text-decoration: none; }
+
+@media (max-width: 520px) {
+  .legal-shell { width: min(100% - 22px, 860px); padding-top: 16px; }
+  .legal-header { margin-bottom: 14px; }
+  .legal-card { border-radius: 18px; }
+  .legal-footer { align-items: flex-start; flex-direction: column; }
+}
