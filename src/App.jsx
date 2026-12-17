@@ -141,6 +141,7 @@ function App() {
   const [filterCategory, setFilterCategory] = useState("*");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
+  const [activeTab, setActiveTab] = useState("tickets");
   const [editing, setEditing] = useState(null);
   const [editValues, setEditValues] = useState(null);
   const cameraInput = useRef(null);
@@ -590,7 +591,7 @@ function App() {
   const maxTrendTotal = Math.max(1, ...trend.map(([, total]) => total));
 
   return (
-    <main>
+    <main className="app-shell">
       <div className="head">
         <h1>Gastos con tickets</h1>
         <button className="gear" aria-label="Ajustes" title="Ajustes" onClick={() => setSettingsOpen(open => !open)}>⚙</button>
@@ -706,6 +707,8 @@ function App() {
         </section>
       )}
 
+      {activeTab === "tickets" && (
+      <>
       <section className="card">
         <h2>1. Cargá tus tickets</h2>
         <div className="row">
@@ -799,7 +802,10 @@ function App() {
           ))}
         </section>
       )}
+      </>
+      )}
 
+      {activeTab === "summary" && (
       <section className="card">
         <div className="row" style={{ justifyContent: "space-between" }}>
           <h2 style={{ margin: 0 }}>Resumen</h2>
@@ -824,7 +830,9 @@ function App() {
           );
         })}
       </section>
+      )}
 
+      {activeTab === "history" && (
       <section className="card">
         <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
           <h2 style={{ margin: 0 }}>Gastos</h2>
@@ -901,6 +909,46 @@ function App() {
         </div>
         {!filteredItems.length && <div className="empty">No hay gastos que coincidan con los filtros.</div>}
       </section>
+      )}
+
+      <nav className="bottom-nav" aria-label="Navegacion principal">
+        <button
+          type="button"
+          className={activeTab === "history" ? "nav-button active" : "nav-button"}
+          aria-label="Gastos"
+          aria-current={activeTab === "history" ? "page" : undefined}
+          onClick={() => setActiveTab("history")}
+        >
+          <span className="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M7 4h10a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm2 4h6M9 12h6m-6 4h4" /></svg>
+          </span>
+          <span>Gastos</span>
+        </button>
+        <button
+          type="button"
+          className={activeTab === "tickets" ? "nav-button active" : "nav-button"}
+          aria-label="Tickets"
+          aria-current={activeTab === "tickets" ? "page" : undefined}
+          onClick={() => setActiveTab("tickets")}
+        >
+          <span className="nav-icon nav-icon-main" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M8 7.5h8M8 12h8m-8 4.5h5M7 3h10a2 2 0 0 1 2 2v14l-2-1.5-2 1.5-2-1.5L11 19l-2-1.5L7 19V5a2 2 0 0 1 0-2Z" /></svg>
+          </span>
+          <span>Tickets</span>
+        </button>
+        <button
+          type="button"
+          className={activeTab === "summary" ? "nav-button active" : "nav-button"}
+          aria-label="Resumen"
+          aria-current={activeTab === "summary" ? "page" : undefined}
+          onClick={() => setActiveTab("summary")}
+        >
+          <span className="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M4 18V9m5 9V5m5 13v-6m5 6V3" /></svg>
+          </span>
+          <span>Resumen</span>
+        </button>
+      </nav>
 
       <dialog ref={dialogRef} onCancel={event => { event.preventDefault(); setEditing(null); }}>
         <form onSubmit={saveEdit}>
