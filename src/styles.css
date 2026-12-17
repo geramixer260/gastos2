@@ -83,6 +83,7 @@ label { display: block; font-size: .8rem; color: var(--mut); margin-bottom: 3px;
 .rc > img { width: 64px; height: 88px; object-fit: cover; border-radius: 6px; flex: none; }
 .rc .body { flex: 1; min-width: 0; }
 .invoice-type { color: var(--mut); font-size: .85rem; background: var(--bg); border-radius: 8px; padding: 6px 8px; }
+.recording-status { color: var(--bad); font-weight: 700; margin: 12px 0; }
 .warn { color: var(--warn); font-size: .85rem; }
 .bar { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: .9rem; }
 .bar .n { width: 130px; flex: none; }

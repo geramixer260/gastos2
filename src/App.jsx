@@ -135,6 +135,7 @@ function App() {
   const [reviews, setReviews] = useState([]);
   const [message, setMessage] = useState({ text: "", error: false });
   const [reading, setReading] = useState(false);
+  const [audioStarting, setAudioStarting] = useState(false);
   const [audioRecording, setAudioRecording] = useState(false);
   const [audioProcessing, setAudioProcessing] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
@@ -155,6 +156,7 @@ function App() {
   const audioStream = useRef(null);
   const audioChunks = useRef([]);
   const discardAudio = useRef(false);
+  const audioStopPending = useRef(false);
   const recordingInterval = useRef(null);
   const recordingTimeout = useRef(null);
   const galleryInput = useRef(null);
@@ -245,12 +247,13 @@ function App() {
   }
 
   async function startAudioRecording() {
-    if (audioRecording || audioProcessing || reading) return;
+    if (audioStarting || audioRecording || audioStopPending.current || audioProcessing || reading) return;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       say("Este navegador no permite grabar audio. Probá desde un navegador compatible con HTTPS.", true);
       return;
     }
 
+    setAudioStarting(true);
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -262,12 +265,14 @@ function App() {
       audioRecorder.current = recorder;
       audioChunks.current = [];
       discardAudio.current = false;
+      audioStopPending.current = false;
       setRecordingSeconds(0);
       recorder.ondataavailable = event => {
         if (event.data.size) audioChunks.current.push(event.data);
       };
       recorder.onerror = () => {
         discardAudio.current = true;
+        audioStopPending.current = true;
         setAudioRecording(false);
         say("Ocurrió un error al grabar el audio.", true);
         if (recorder.state !== "inactive") recorder.stop();
@@ -279,6 +284,7 @@ function App() {
         clearInterval(recordingInterval.current);
         clearTimeout(recordingTimeout.current);
         audioRecorder.current = null;
+        audioStopPending.current = false;
         audioStream.current?.getTracks().forEach(track => track.stop());
         audioStream.current = null;
         if (shouldDiscard) return;
@@ -291,17 +297,20 @@ function App() {
         await processAudio(blob);
       };
       recorder.start(250);
+      setAudioStarting(false);
       setAudioRecording(true);
       say("Grabando… Hablá del comercio, el importe y, si querés, la fecha.");
       recordingInterval.current = setInterval(() => setRecordingSeconds(seconds => seconds + 1), 1000);
       recordingTimeout.current = setTimeout(() => {
         if (recorder.state === "recording") {
+          audioStopPending.current = true;
           setRecordingSeconds(MAX_AUDIO_SECONDS);
           say("Se alcanzó el máximo de 60 segundos. Analizando el audio…");
           recorder.stop();
         }
       }, MAX_AUDIO_SECONDS * 1000);
     } catch (error) {
+      setAudioStarting(false);
       stream?.getTracks().forEach(track => track.stop());
       const message = error.name === "NotAllowedError"
         ? "No se otorgó permiso para usar el micrófono."
@@ -313,6 +322,7 @@ function App() {
   function stopAudioRecording(discard = false) {
     const recorder = audioRecorder.current;
     if (!recorder || recorder.state === "inactive") return;
+    audioStopPending.current = true;
     discardAudio.current = discard;
     if (discard) {
       setAudioRecording(false);
@@ -346,6 +356,7 @@ function App() {
       cat: category,
       initialCat: category,
       catTouched: false,
+      source: receipt.source || "ticket",
       invoiceType: receipt.invoiceType || "",
       duplicate: false,
       warning: "",
@@ -480,7 +491,15 @@ function App() {
         duplicateCount += 1;
         return;
       }
-      nextItems.push({ id: makeId(), name, date: card.date, total, cat: card.cat, invoiceType: card.invoiceType });
+      nextItems.push({
+        id: makeId(),
+        name,
+        date: card.date,
+        total,
+        cat: card.cat,
+        invoiceType: card.invoiceType,
+        ...(card.source === "audio" ? { source: "audio" } : {}),
+      });
       if (card.catTouched && card.cat !== card.initialCat) learnedRules.push({ name, cat: card.cat });
       savedIds.push(card.id);
       latestMonth = card.date.slice(0, 7);
@@ -667,6 +686,7 @@ function App() {
           total: Number(item.total),
           cat: String(item.cat || FALLBACK),
           ...(item.invoiceType ? { invoiceType: String(item.invoiceType) } : {}),
+          ...(item.source === "audio" ? { source: "audio" } : {}),
         });
       });
       const nextBudgets = { ...budgets };
@@ -943,7 +963,11 @@ function App() {
                     />
                   </div>
                   {card.warning && <div className="warn full">{card.warning}</div>}
-                  <div className="full invoice-type">Tipo de comprobante: <strong>{formatInvoiceType(card.invoiceType)}</strong></div>
+                  <div className="full invoice-type">
+                    {card.source === "audio"
+                      ? <>Origen: <strong>Gasto por voz (sin comprobante)</strong></>
+                      : <>Tipo de comprobante: <strong>{formatInvoiceType(card.invoiceType)}</strong></>}
+                  </div>
                 </div>
                 <div className="row" style={{ marginTop: 10 }}>
                   <button onClick={() => saveOneReview(card)}>{card.duplicate ? "Guardar igual" : "Guardar"}</button>
@@ -957,7 +981,26 @@ function App() {
       </>
       )}
 
-      {activeTab === "summary" && (
+      {activeTab === "audio" && (
+      <section className="card">
+        <h2>Gasto por voz</h2>
+        <p className="empty">Contá qué compraste y cuánto pagaste. Al detener la grabación, la IA completará los datos para que los revises. Máximo 60 segundos.</p>
+        {audioRecording && (
+          <div className="recording-status" aria-hidden="true">
+            Grabando {String(Math.floor(recordingSeconds / 60)).padStart(2, "0")}:{String(recordingSeconds % 60).padStart(2, "0")}
+          </div>
+        )}
+        <div className="row" style={{ marginTop: 12 }}>
+          <button disabled={reading || audioStarting || audioProcessing} onClick={audioRecording ? () => stopAudioRecording() : startAudioRecording}>
+            {audioRecording ? "Detener y analizar" : audioStarting ? "Activando micrófono…" : audioProcessing ? "Analizando…" : "🎙 Grabar gasto"}
+          </button>
+          {audioRecording && <button className="sec" onClick={() => stopAudioRecording(true)}>Cancelar</button>}
+        </div>
+        <div className={`message${message.error ? " err" : ""}`} role="status">{message.text}</div>
+      </section>
+      )}
+
+      {activeTab === "history" && (
       <section className="card">
         <div className="row" style={{ justifyContent: "space-between" }}>
           <h2 style={{ margin: 0 }}>Resumen</h2>
@@ -1049,7 +1092,7 @@ function App() {
                   <td>{item.date}</td>
                   <td>{item.name}</td>
                   <td>{item.cat}</td>
-                  <td>{item.invoiceType ? formatInvoiceType(item.invoiceType) : "—"}</td>
+                  <td>{item.source === "audio" ? "Audio · sin comprobante" : item.invoiceType ? formatInvoiceType(item.invoiceType) : "—"}</td>
                   <td className="r">{money(item.total)}</td>
                   <td>
                     <button className="sec" style={{ padding: "2px 8px" }} title="Editar" aria-label="Editar gasto" onClick={() => openEdit(item)}>✎</button>
@@ -1081,7 +1124,7 @@ function App() {
           type="button"
           className="nav-button"
           aria-label="Escanear ticket"
-          disabled={reading}
+          disabled={reading || audioStarting || audioRecording || audioProcessing}
           onClick={() => {
             setActiveTab("tickets");
             directCameraInput.current?.click();
@@ -1094,15 +1137,20 @@ function App() {
         </button>
         <button
           type="button"
-          className={activeTab === "summary" ? "nav-button active" : "nav-button"}
-          aria-label="Resumen"
-          aria-current={activeTab === "summary" ? "page" : undefined}
-          onClick={() => setActiveTab("summary")}
+          className={activeTab === "audio" ? "nav-button active" : "nav-button"}
+          aria-label="Grabar gasto por voz"
+          aria-current={activeTab === "audio" ? "page" : undefined}
+          disabled={reading || audioStarting || audioProcessing}
+          onClick={() => {
+            setActiveTab("audio");
+            if (audioRecording) stopAudioRecording();
+            else startAudioRecording();
+          }}
         >
           <span className="nav-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24"><path d="M4 18V9m5 9V5m5 13v-6m5 6V3" /></svg>
+            <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8" /></svg>
           </span>
-          <span>Resumen</span>
+          <span>Audio</span>
         </button>
       </nav>
 

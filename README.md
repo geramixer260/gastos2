@@ -18,9 +18,9 @@ La función `api/gemini.js` usa esa variable en el servidor; la clave no se incl
 
 ## Usar
 1. Abrí la página. El modelo inicial es `gemini-3.5-flash-lite`; podés cambiarlo en ⚙.
-2. Sacá fotos (📷) o elegí varias de la galería (🖼). Hasta 6 por tanda, se leen en 1 sola solicitud.
-3. Revisá cada ticket y guardá.
-4. En el resumen podés fijar topes mensuales por categoría; el historial permite buscar comercios, filtrar categorías y fechas, y ver el gasto mes a mes.
+2. Tocá **Escanear** en el centro de la barra inferior para abrir la cámara y analizar el comprobante automáticamente. También podés sacar fotos (📷) o elegir varias de la galería (🖼): hasta 6 por tanda.
+3. Si no te dieron comprobante, tocá **Audio** para grabar hasta 60 segundos describiendo el gasto. Al detener, la IA propone el comercio, la fecha, el importe y la categoría.
+4. Revisá los datos reconocidos antes de guardar. El resumen mensual está dentro de **Gastos**, donde también podés buscar comercios, filtrar categorías y fechas, y ver el gasto mes a mes.
 5. Si corregís la categoría de un gasto, la app recuerda esa categoría para los próximos tickets del mismo comercio. Podés editar o borrar esas reglas desde ⚙.
 
 ## Instalar en el teléfono
