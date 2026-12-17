@@ -1,188 +1,34 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-
-const DEFAULT_CATEGORIES = [
-  "Combustible",
-  "Supermercado",
-  "Comida y restaurantes",
-  "Farmacia y salud",
-  "Transporte",
-  "Hogar",
-  "Ropa",
-  "Ocio",
-  "Servicios",
-  "Otros",
-];
-const FALLBACK = "Otros";
-const MODEL_DEFAULT = "gemini-3.5-flash-lite";
-const MAX_TICKETS = 6;
-const MAX_AUDIO_SECONDS = 60;
-const STORAGE = {
-  model: "gastos-tickets-gmodel2",
-  categories: "gastos-tickets-cats",
-  items: "gastos-tickets-v1",
-  budgets: "gastos-tickets-budgets",
-  rules: "gastos-tickets-merchant-rules",
-  buyerNames: "gastos-tickets-buyer-cuits",
-  deletedItemIds: "gastos-tickets-deleted-items",
-};
-
-function readStored(key, fallback) {
-  try {
-    const value = localStorage.getItem(key);
-    return value == null ? fallback : JSON.parse(value);
-  } catch {
-    return fallback;
-  }
-}
-
-function writeStored(key, value) {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function initialCategories() {
-  const stored = readStored(STORAGE.categories, null);
-  const categories = Array.isArray(stored) && stored.length ? stored : [...DEFAULT_CATEGORIES];
-  return categories.includes(FALLBACK) ? categories : [...categories, FALLBACK];
-}
-
-function initialBudgets() {
-  const stored = readStored(STORAGE.budgets, {});
-  return stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
-}
-
-function initialRules() {
-  const stored = readStored(STORAGE.rules, []);
-  return Array.isArray(stored) ? stored.filter(rule => rule && typeof rule.name === "string" && typeof rule.cat === "string") : [];
-}
-
-function initialBuyerNames() {
-  const stored = readStored(STORAGE.buyerNames, {});
-  if (!stored || typeof stored !== "object" || Array.isArray(stored)) return {};
-  return Object.entries(stored).reduce((names, [cuit, name]) => {
-    const digits = String(cuit).replace(/\D/g, "");
-    if (isValidCuit(digits) && typeof name === "string" && name.trim()) names[digits] = name.trim();
-    return names;
-  }, {});
-}
-
-function initialDeletedItemIds() {
-  const stored = readStored(STORAGE.deletedItemIds, []);
-  return Array.isArray(stored) ? [...new Set(stored.filter(id => typeof id === "string"))] : [];
-}
-
-function mergeSharedSnapshots(local = {}, remote = {}) {
-  const deletedItemIds = [...new Set([
-    ...(Array.isArray(local.deletedItemIds) ? local.deletedItemIds : []),
-    ...(Array.isArray(remote.deletedItemIds) ? remote.deletedItemIds : []),
-  ].filter(id => typeof id === "string"))];
-  const deleted = new Set(deletedItemIds);
-  const itemsById = new Map();
-  [...(Array.isArray(local.items) ? local.items : []), ...(Array.isArray(remote.items) ? remote.items : [])]
-    .filter(item => item && typeof item.id === "string" && !deleted.has(item.id))
-    .forEach(item => {
-      const current = itemsById.get(item.id);
-      const currentTime = Date.parse(current?.updatedAt || "") || 0;
-      const itemTime = Date.parse(item.updatedAt || "") || 0;
-      if (!current || itemTime >= currentTime) itemsById.set(item.id, item);
-    });
-
-  const rulesByName = new Map();
-  [...(Array.isArray(local.merchantRules) ? local.merchantRules : []),
-    ...(Array.isArray(remote.merchantRules) ? remote.merchantRules : [])]
-    .filter(rule => rule && typeof rule.name === "string" && typeof rule.cat === "string")
-    .forEach(rule => rulesByName.set(normalize(rule.name), rule));
-
-  const localBudgets = local.budgets && typeof local.budgets === "object" ? local.budgets : {};
-  const remoteBudgets = remote.budgets && typeof remote.budgets === "object" ? remote.budgets : {};
-  const localBuyerNames = local.buyerNames && typeof local.buyerNames === "object" ? local.buyerNames : {};
-  const remoteBuyerNames = remote.buyerNames && typeof remote.buyerNames === "object" ? remote.buyerNames : {};
-  return {
-    items: [...itemsById.values()].sort((a, b) => String(a.date || "").localeCompare(String(b.date || ""))),
-    deletedItemIds,
-    categories: [...new Set([
-      ...(Array.isArray(local.categories) ? local.categories : []),
-      ...(Array.isArray(remote.categories) ? remote.categories : []),
-      FALLBACK,
-    ])],
-    budgets: { ...localBudgets, ...remoteBudgets },
-    merchantRules: [...rulesByName.values()],
-    buyerNames: { ...localBuyerNames, ...remoteBuyerNames },
-  };
-}
-
-const money = value => "$" + Number(value).toLocaleString("es-AR", { maximumFractionDigits: 2 });
-const today = () => new Date().toISOString().slice(0, 10);
-const shortDate = value => new Date(`${value}T12:00:00`).toLocaleDateString("es-AR", { day: "numeric", month: "short" }).replace(".", "");
-const dateTime = value => value
-  ? new Date(value).toLocaleString("es-AR", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })
-  : "";
-const makeId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-const normalize = value => String(value ?? "").trim().toLowerCase();
-const cuitDigits = value => String(value ?? "").replace(/\D/g, "");
-const formatCuit = value => {
-  const digits = cuitDigits(value);
-  return digits.length === 11 ? `${digits.slice(0, 2)}-${digits.slice(2, 10)}-${digits.slice(10)}` : String(value ?? "").trim();
-};
-const findRule = (rules, name) => rules.find(rule => normalize(rule.name) === normalize(name));
-const formatInvoiceType = type => ["A", "B", "C", "E", "T"].includes(type) ? `Factura ${type}` : "No identificada";
-
-function isValidCuit(value) {
-  const digits = cuitDigits(value);
-  if (!/^\d{11}$/.test(digits)) return false;
-  const weights = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2];
-  const sum = weights.reduce((total, weight, index) => total + Number(digits[index]) * weight, 0);
-  const checkDigit = 11 - (sum % 11);
-  const expected = checkDigit === 11 ? 0 : checkDigit === 10 ? 9 : checkDigit;
-  return Number(digits[10]) === expected;
-}
-
-function readFileAsBase64(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(",")[1]);
-    reader.onerror = () => reject(new Error("No se pudo leer la imagen."));
-    reader.readAsDataURL(blob);
-  });
-}
-
-function shrinkImage(file) {
-  return new Promise((resolve, reject) => {
-    const image = new Image();
-    const url = URL.createObjectURL(file);
-    image.onload = () => {
-      const scale = Math.min(1, 1400 / Math.max(image.width, image.height));
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.round(image.width * scale);
-      canvas.height = Math.round(image.height * scale);
-      canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
-      URL.revokeObjectURL(url);
-      canvas.toBlob(
-        blob => (blob ? resolve(blob) : reject(new Error("No se pudo procesar la imagen."))),
-        "image/jpeg",
-        0.85,
-      );
-    };
-    image.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error("No se pudo abrir la imagen."));
-    };
-    image.src = url;
-  });
-}
-
-function CategorySelect({ id, value, categories, onChange, label }) {
-  const options = categories.includes(value) || !value ? categories : [...categories, value];
-  return (
-    <select id={id} aria-label={label} value={value || FALLBACK} onChange={event => onChange(event.target.value)}>
-      {options.map(category => <option key={category} value={category}>{category}</option>)}
-    </select>
-  );
-}
+import CategorySelect from "./components/CategorySelect";
+import MovementRow from "./components/MovementRow";
+import { readFileAsBase64, shrinkImage } from "./lib/files";
+import {
+  cuitDigits,
+  FALLBACK,
+  findRule,
+  formatCuit,
+  formatInvoiceType,
+  isValidCuit,
+  makeId,
+  money,
+  normalize,
+  shortDate,
+  today,
+} from "./lib/format";
+import {
+  initialBuyerNames,
+  initialBudgets,
+  initialCategories,
+  initialDeletedItemIds,
+  initialRules,
+  MAX_AUDIO_SECONDS,
+  MAX_TICKETS,
+  mergeSharedSnapshots,
+  MODEL_DEFAULT,
+  readStored,
+  STORAGE,
+  writeStored,
+} from "./lib/storage";
 
 function previousMonth(month) {
   const [year, monthNumber] = month.split("-").map(Number);
@@ -1683,75 +1529,21 @@ function App() {
               </div>
               {filteredItems.length ? (
                 <div className="movement-list">
-                  {filteredItems.map(item => {
-                    const categoryIndex = Math.max(0, categories.indexOf(item.cat));
-                    const color = palette[categoryIndex % palette.length];
-                    const expanded = expandedMovementIds.includes(item.id);
-                    const uploadedBy = item.uploadedByName || "No registrado";
-                    const sourceLabel = item.source === "audio"
-                      ? "Audio sin comprobante"
-                      : item.source === "manual"
-                        ? "Carga manual"
-                        : item.invoiceType
-                          ? formatInvoiceType(item.invoiceType)
-                          : "Comprobante";
-                    return (
-                      <article
-                        className={`movement-row${expanded ? " expanded" : ""}`}
-                        key={item.id}
-                        role="button"
-                        tabIndex={0}
-                        aria-expanded={expanded}
-                        onClick={() => setExpandedMovementIds(current =>
-                          current.includes(item.id) ? current.filter(id => id !== item.id) : [...current, item.id]
-                        )}
-                        onKeyDown={event => {
-                          if (event.key === "Enter" || event.key === " ") {
-                            event.preventDefault();
-                            setExpandedMovementIds(current =>
-                              current.includes(item.id) ? current.filter(id => id !== item.id) : [...current, item.id]
-                            );
-                          }
-                        }}
-                      >
-                        <div className="movement-summary">
-                          <span className="movement-category" style={{ color, background: `${color}1c` }}>
-                            {item.cat.slice(0, 1).toUpperCase()}
-                          </span>
-                          <div className="movement-description">
-                            <strong>{item.name}</strong>
-                            <span>{item.cat} · {shortDate(item.date)}</span>
-                          </div>
-                          <strong className="movement-amount">{money(item.total)}</strong>
-                          <span className="movement-chevron" aria-hidden="true">{expanded ? "⌃" : "⌄"}</span>
-                        </div>
-                        <div className="movement-actions">
-                          <button className="icon-button small" title="Editar gasto" aria-label={`Editar ${item.name}`} onClick={event => { event.stopPropagation(); openEdit(item); }}>✎</button>
-                          <button className="icon-button small danger" title="Borrar gasto" aria-label={`Borrar ${item.name}`} onClick={event => { event.stopPropagation(); deleteItem(item.id); }}>×</button>
-                        </div>
-                        {expanded && (
-                          <div className="movement-details" onClick={event => event.stopPropagation()}>
-                            <div><span>Comercio / servicio</span><strong>{item.name || "Sin nombre"}</strong></div>
-                            <div><span>Fecha del gasto</span><strong>{shortDate(item.date)}</strong></div>
-                            <div><span>Categoría</span><strong>{item.cat}</strong></div>
-                            <div><span>Total</span><strong>{money(item.total)}</strong></div>
-                            <div><span>Origen</span><strong>{sourceLabel}</strong></div>
-                            <div><span>Subido por</span><strong>{uploadedBy}{item.uploadedByEmail ? ` · ${item.uploadedByEmail}` : ""}</strong></div>
-                            {item.uploadedAt && <div><span>Fecha de subida</span><strong>{dateTime(item.uploadedAt)}</strong></div>}
-                            {item.buyerCuit && (
-                              <div><span>Comprador</span><strong>{buyerNames[cuitDigits(item.buyerCuit)] || item.buyerName || "Sin nombre"} · {formatCuit(item.buyerCuit)}</strong></div>
-                            )}
-                            {item.receiptWebViewLink && (
-                              <div className="movement-detail-link">
-                                <span>Comprobante</span>
-                                <a className="receipt-drive-link" href={item.receiptWebViewLink} target="_blank" rel="noreferrer">Abrir foto en Drive</a>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </article>
-                    );
-                  })}
+                  {filteredItems.map(item => (
+                    <MovementRow
+                      key={item.id}
+                      item={item}
+                      expanded={expandedMovementIds.includes(item.id)}
+                      categories={categories}
+                      palette={palette}
+                      buyerNames={buyerNames}
+                      onToggle={id => setExpandedMovementIds(current =>
+                        current.includes(id) ? current.filter(expandedId => expandedId !== id) : [...current, id]
+                      )}
+                      onEdit={openEdit}
+                      onDelete={deleteItem}
+                    />
+                  ))}
                 </div>
               ) : (
                 <div className="empty-dashboard">No encontramos movimientos. Probá cambiar la búsqueda o los filtros.</div>
