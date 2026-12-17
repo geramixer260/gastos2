@@ -177,6 +177,9 @@ async function saveDataFile(currentFile, snapshot) {
 async function saveReceiptImage(body) {
   const base64 = body.base64;
   const expenseId = body.expenseId;
+  const uploadedByName = typeof body.uploadedByName === "string" ? body.uploadedByName.trim().slice(0, 200) : "";
+  const uploadedByEmail = typeof body.uploadedByEmail === "string" ? body.uploadedByEmail.trim().toLowerCase().slice(0, 320) : "";
+  const uploadedAt = new Date().toISOString();
   if (typeof expenseId !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(expenseId) ||
       typeof base64 !== "string" || !base64 || base64.length > MAX_IMAGE_BASE64_LENGTH ||
       !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
@@ -195,7 +198,15 @@ async function saveReceiptImage(body) {
     name: `comprobante-${expenseId}.jpg`,
     mimeType: "image/jpeg",
     parents: [folderId],
-    appProperties: { expenseId },
+    description: uploadedByName
+      ? `Foto del comprobante ${expenseId}. Subida por ${uploadedByName}${uploadedByEmail ? ` (${uploadedByEmail})` : ""}.`
+      : `Foto del comprobante ${expenseId}.`,
+    appProperties: {
+      expenseId,
+      ...(uploadedByName ? { uploadedByName } : {}),
+      ...(uploadedByEmail ? { uploadedByEmail } : {}),
+      uploadedAt,
+    },
   }, Buffer.from(base64, "base64"), "image/jpeg");
   return file;
 }

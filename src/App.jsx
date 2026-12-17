@@ -199,6 +199,7 @@ function App() {
   const [buyerNames, setBuyerNames] = useState(initialBuyerNames);
   const [deletedItemIds, setDeletedItemIds] = useState(initialDeletedItemIds);
   const [authEmail, setAuthEmail] = useState("");
+  const [authName, setAuthName] = useState("");
   const [authLoading, setAuthLoading] = useState(true);
   const [authError, setAuthError] = useState(() => new URLSearchParams(location.search).get("loginError") || "");
   const [driveReady, setDriveReady] = useState(false);
@@ -278,6 +279,7 @@ function App() {
     const data = await response.json().catch(() => ({}));
     if (response.status === 401) {
       setAuthEmail("");
+      setAuthName("");
       setDriveReady(false);
       setDriveStatus("authentication-required");
     }
@@ -331,10 +333,13 @@ function App() {
         const data = await response.json().catch(() => ({}));
         if (response.status === 401) return "";
         if (!response.ok) throw new Error(data.error || "No se pudo consultar la sesión.");
-        return data.email || "";
+        return data;
       })
-      .then(email => {
-        if (active) setAuthEmail(email);
+      .then(user => {
+        if (active) {
+          setAuthEmail(typeof user?.email === "string" ? user.email : "");
+          setAuthName(typeof user?.name === "string" ? user.name : "");
+        }
       })
       .catch(error => {
         if (active) setAuthError(error.message || "No se pudo conectar con el inicio de sesión.");
@@ -431,6 +436,7 @@ function App() {
       const response = await fetch("/api/auth?mode=logout", { method: "POST" });
       if (!response.ok) throw new Error("No se pudo cerrar la sesión.");
       setAuthEmail("");
+      setAuthName("");
       setDriveReady(false);
       setDriveStatus("authentication-required");
       setSettingsOpen(false);
@@ -460,6 +466,7 @@ function App() {
       const data = await response.json();
       if (response.status === 401) {
         setAuthEmail("");
+        setAuthName("");
         setDriveReady(false);
       }
       if (!response.ok) throw new Error((data.error && data.error.message) || String(response.status));
@@ -659,6 +666,7 @@ function App() {
       const data = await response.json();
       if (response.status === 401) {
         setAuthEmail("");
+        setAuthName("");
         setDriveReady(false);
       }
       if (!response.ok) throw new Error((data.error && data.error.message) || String(response.status));
@@ -763,7 +771,13 @@ function App() {
             const imageResponse = await fetch(card.url);
             if (!imageResponse.ok) throw new Error("No se pudo recuperar la imagen del comprobante.");
             const imageBase64 = await readFileAsBase64(await imageResponse.blob());
-            receiptFile = await callDrive({ operation: "upload", expenseId: id, base64: imageBase64 });
+            receiptFile = await callDrive({
+              operation: "upload",
+              expenseId: id,
+              base64: imageBase64,
+              uploadedByName: authName || authEmail.split("@")[0] || "Usuario",
+              uploadedByEmail: authEmail,
+            });
           } catch (error) {
             updateReview(card.id, {
               warning: `No se guardó el gasto porque no se pudo subir la foto a Drive. ${error.message || ""}`.trim(),
@@ -782,6 +796,9 @@ function App() {
           cat: card.cat,
           invoiceType: card.invoiceType,
           updatedAt: new Date().toISOString(),
+          uploadedByName: authName || authEmail.split("@")[0] || "Usuario",
+          uploadedByEmail: authEmail,
+          uploadedAt: new Date().toISOString(),
           ...(receiptFile ? {
             receiptFileId: receiptFile.fileId,
             receiptWebViewLink: receiptFile.webViewLink,
@@ -1041,6 +1058,9 @@ function App() {
           cat: String(item.cat || FALLBACK),
           ...(item.updatedAt ? { updatedAt: String(item.updatedAt) } : {}),
           ...(item.invoiceType ? { invoiceType: String(item.invoiceType) } : {}),
+          ...(item.uploadedByName ? { uploadedByName: String(item.uploadedByName) } : {}),
+          ...(item.uploadedByEmail ? { uploadedByEmail: String(item.uploadedByEmail) } : {}),
+          ...(item.uploadedAt ? { uploadedAt: String(item.uploadedAt) } : {}),
           ...(item.receiptFileId ? {
             receiptFileId: String(item.receiptFileId),
             receiptWebViewLink: String(item.receiptWebViewLink || ""),
@@ -1209,6 +1229,7 @@ function App() {
           <span className={`drive-status-badge${driveStatus === "error" ? " error" : ""}`} role="status">
             {driveStatus === "syncing" ? "Sincronizando" : driveStatus === "error" ? "Error en Drive" : "Drive conectado"}
           </span>
+          {(authName || authEmail) && <span className="account-name" title={authEmail}>{authName || authEmail}</span>}
           <button type="button" className="sign-out-button" onClick={signOut}>Salir</button>
           <button className="gear" aria-label="Ajustes" title="Ajustes" onClick={() => setSettingsOpen(open => !open)}>⚙</button>
         </div>
@@ -1670,6 +1691,7 @@ function App() {
                           <strong>{item.name}</strong>
                           <span>
                             {item.cat} · {shortDate(item.date)} · {item.source === "audio" ? "Audio sin comprobante" : item.source === "manual" ? "Carga manual" : item.invoiceType ? formatInvoiceType(item.invoiceType) : "Comprobante"}
+                            {item.uploadedByName && <> · Subido por {item.uploadedByName}</>}
                             {item.buyerCuit && <> · Comprador: {buyerNames[cuitDigits(item.buyerCuit)] || item.buyerName || "Sin nombre"} ({formatCuit(item.buyerCuit)})</>}
                             {item.receiptWebViewLink && <> · <a className="receipt-drive-link" href={item.receiptWebViewLink} target="_blank" rel="noreferrer">Ver comprobante en Drive</a></>}
                           </span>

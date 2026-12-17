@@ -67,20 +67,22 @@ async function verifyGoogleIdToken(idToken) {
   if (!allowedEmails().includes(email)) {
     throw new Error("Esta cuenta no está autorizada para usar Gastos.");
   }
-  return email;
+  const name = String(claims.name || "").trim();
+  return { email, name };
 }
 
-function createSession(email) {
+function createSession(email, name = "") {
   const { sessionSecret } = requiredAuthConfig();
   const payload = base64Url(JSON.stringify({
     email,
+    name: String(name || "").trim(),
     exp: Math.floor(Date.now() / 1000) + SESSION_MAX_AGE,
   }));
   const signature = crypto.createHmac("sha256", sessionSecret).update(payload).digest("base64url");
   return `${payload}.${signature}`;
 }
 
-function getSessionEmail(req) {
+function getSessionUser(req) {
   let token = "";
   try {
     token = getCookie(req, SESSION_COOKIE);
@@ -104,8 +106,13 @@ function getSessionEmail(req) {
     return "";
   }
   const email = String(session.email || "").toLowerCase();
-  if (Number(session.exp) <= Math.floor(Date.now() / 1000) || !allowedEmails().includes(email)) return "";
-  return email;
+  if (Number(session.exp) <= Math.floor(Date.now() / 1000) || !allowedEmails().includes(email)) return null;
+  const name = String(session.name || "").trim();
+  return { email, name: name || email.split("@")[0] };
+}
+
+function getSessionEmail(req) {
+  return getSessionUser(req)?.email || "";
 }
 
 function isAllowedOrigin(req) {
@@ -178,6 +185,7 @@ module.exports = {
   getDriveAccessToken,
   getDriveFolderId,
   getSessionEmail,
+  getSessionUser,
   requireAppUser,
   requiredAuthConfig,
   setCookie,

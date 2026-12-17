@@ -4,6 +4,7 @@ const {
   clearCookie,
   getAppBaseUrl,
   getSessionEmail,
+  getSessionUser,
   requiredAuthConfig,
   setCookie,
 } = require("../server/google");
@@ -17,9 +18,9 @@ module.exports = async function handler(req, res) {
   const mode = getMode(req);
 
   if (mode === "session" && req.method === "GET") {
-    const email = getSessionEmail(req);
-    if (!email) return res.status(401).json({ error: "No hay una sesión activa." });
-    return res.status(200).json({ email });
+    const user = getSessionUser(req);
+    if (!user) return res.status(401).json({ error: "No hay una sesión activa." });
+    return res.status(200).json(user);
   }
 
   if (mode === "logout" && req.method === "POST") {
@@ -37,7 +38,7 @@ module.exports = async function handler(req, res) {
         client_id: clientId,
         redirect_uri: redirectUri,
         response_type: "code",
-        scope: "openid email",
+        scope: "openid email profile",
         state,
         prompt: "select_account",
       }).toString();

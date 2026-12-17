@@ -187,6 +187,7 @@ dialog { background: var(--card); color: var(--tx); border: 1px solid var(--bd);
   .drive-status-badge { padding: 5px 8px; border-radius: 8px; background: #e8f7ef; color: #236449; font-size: .68rem; font-weight: 800; white-space: nowrap; }
   .drive-status-badge.error { background: #fce4eb; color: var(--bad); }
   .sign-out-button { padding: 7px 9px; border: 1px solid var(--bd); background: #fff; color: var(--mut); font-size: .74rem; font-weight: 700; }
+  .account-name { max-width: 150px; overflow: hidden; color: var(--mut); font-size: .74rem; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
   .receipt-drive-link { color: #6039c9; font-weight: 700; text-decoration: underline; }
   .auth-shell { display: grid; min-height: 100vh; place-items: center; padding: 24px; }
   .auth-card { width: min(100%, 430px); margin: 0 !important; padding: 32px !important; text-align: center; }
@@ -443,6 +444,7 @@ dialog::backdrop { background: rgba(36, 23, 59, .45); }
   .app-shell { padding-right: 14px; padding-left: 14px; }
   .head { height: 62px; }
   .account-controls { gap: 5px; }
+  .account-name { display: none; }
   .drive-status-badge { padding: 4px 6px; font-size: .62rem; }
   .sign-out-button { padding: 6px 7px; font-size: .68rem; }
   .dashboard-intro { align-items: flex-start; flex-direction: column; margin: 22px 0 16px; }

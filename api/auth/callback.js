@@ -66,10 +66,12 @@ module.exports = async function handler(req, res) {
       throw new Error("Google no pudo completar el inicio de sesión.");
     }
 
-    const email = await verifyGoogleIdToken(tokenData.id_token);
+    const googleUser = await verifyGoogleIdToken(tokenData.id_token);
+    const email = googleUser.email;
+    const name = googleUser.name;
     if (!allowedEmails().includes(email)) throw new Error("Esta cuenta no está autorizada para usar Gastos.");
 
-    const sessionCookie = serializeCookie(SESSION_COOKIE, createSession(email), 60 * 60 * 24 * 7, "/");
+    const sessionCookie = serializeCookie(SESSION_COOKIE, createSession(email, name), 60 * 60 * 24 * 7, "/");
     const stateCookie = serializeCookie("gastos2_oauth_state", "", 0, "/api/auth");
     res.setHeader("Set-Cookie", [sessionCookie, stateCookie]);
     res.statusCode = 302;
