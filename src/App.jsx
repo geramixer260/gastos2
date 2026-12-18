@@ -72,10 +72,13 @@ function App() {
   const [audioStarting, setAudioStarting] = useState(false);
   const [audioRecording, setAudioRecording] = useState(false);
   const [audioProcessing, setAudioProcessing] = useState(false);
+  const [audioNotice, setAudioNotice] = useState("");
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState("budgets");
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [scannerPrompt, setScannerPrompt] = useState(false);
+  const [scannerProcessing, setScannerProcessing] = useState(false);
   const [newCategory, setNewCategory] = useState("");
   const [ruleDrafts, setRuleDrafts] = useState({});
   const [month, setMonth] = useState(today().slice(0, 7));
@@ -86,7 +89,6 @@ function App() {
   const [activeTab, setActiveTab] = useState("history");
   const [editing, setEditing] = useState(null);
   const [editValues, setEditValues] = useState(null);
-  const cameraInput = useRef(null);
   const directCameraInput = useRef(null);
   const scannerGalleryInput = useRef(null);
   const audioRecorder = useRef(null);
@@ -94,6 +96,7 @@ function App() {
   const audioChunks = useRef([]);
   const discardAudio = useRef(false);
   const audioStopPending = useRef(false);
+  const audioHoldActive = useRef(false);
   const recordingInterval = useRef(null);
   const recordingTimeout = useRef(null);
   const galleryInput = useRef(null);
@@ -177,6 +180,16 @@ function App() {
       scannerDialogRef.current.close();
     }
   }, [scannerOpen]);
+  useEffect(() => {
+    const input = directCameraInput.current;
+    if (!input) return undefined;
+    const handleCancel = () => {
+      setScannerPrompt(false);
+      setScannerOpen(true);
+    };
+    input.addEventListener("cancel", handleCancel);
+    return () => input.removeEventListener("cancel", handleCancel);
+  }, []);
   useEffect(() => {
     let active = true;
     fetch("/api/auth?mode=session")
@@ -333,8 +346,11 @@ function App() {
       });
       setActiveTab("tickets");
       say("Listo. Revisá los datos del gasto antes de guardarlo.");
+      setAudioNotice("");
     } catch (error) {
-      say(`No pude interpretar el audio. ${error.message || "Probá de nuevo o cargá el gasto a mano."}`, true);
+      const errorMessage = `No pude interpretar el audio. ${error.message || "Probá de nuevo o cargá el gasto a mano."}`;
+      say(errorMessage, true);
+      setAudioNotice(errorMessage);
     } finally {
       setAudioProcessing(false);
     }
@@ -343,10 +359,13 @@ function App() {
   async function startAudioRecording() {
     if (audioStarting || audioRecording || audioStopPending.current || audioProcessing || reading) return;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      say("Este navegador no permite grabar audio. Probá desde un navegador compatible con HTTPS.", true);
+      const errorMessage = "Este navegador no permite grabar audio. Probá desde un navegador compatible con HTTPS.";
+      say(errorMessage, true);
+      setAudioNotice(errorMessage);
       return;
     }
 
+    setAudioNotice("");
     setAudioStarting(true);
     let stream;
     try {
@@ -369,6 +388,7 @@ function App() {
         audioStopPending.current = true;
         setAudioRecording(false);
         say("Ocurrió un error al grabar el audio.", true);
+        setAudioNotice("Ocurrió un error al grabar el audio.");
         if (recorder.state !== "inactive") recorder.stop();
       };
       recorder.onstop = async () => {
@@ -386,6 +406,7 @@ function App() {
         const blob = new Blob(chunks, { type: audioType });
         if (!blob.size) {
           say("La grabación quedó vacía. Intentá nuevamente.", true);
+          setAudioNotice("La grabación quedó vacía. Intentá nuevamente.");
           return;
         }
         await processAudio(blob);
@@ -393,7 +414,12 @@ function App() {
       recorder.start(250);
       setAudioStarting(false);
       setAudioRecording(true);
-      say("Grabando… Hablá del comercio, el importe y, si querés, la fecha.");
+      if (!audioHoldActive.current) {
+        audioStopPending.current = true;
+        recorder.stop();
+        return;
+      }
+      say("Grabando… Soltá para enviar.");
       recordingInterval.current = setInterval(() => setRecordingSeconds(seconds => seconds + 1), 1000);
       recordingTimeout.current = setTimeout(() => {
         if (recorder.state === "recording") {
@@ -410,6 +436,7 @@ function App() {
         ? "No se otorgó permiso para usar el micrófono."
         : `No se pudo iniciar la grabación. ${error.message || ""}`.trim();
       say(message, true);
+      setAudioNotice(message);
     }
   }
 
@@ -425,6 +452,20 @@ function App() {
       say("Analizando el audio…");
     }
     recorder.stop();
+  }
+
+  function startAudioHold(event) {
+    if (event.button !== undefined && event.button !== 0) return;
+    event.preventDefault();
+    audioHoldActive.current = true;
+    if (event.pointerId !== undefined) event.currentTarget.setPointerCapture(event.pointerId);
+    startAudioRecording();
+  }
+
+  function endAudioHold(event) {
+    event.preventDefault();
+    audioHoldActive.current = false;
+    stopAudioRecording();
   }
 
   function applyRule(name, category) {
@@ -1335,14 +1376,10 @@ function App() {
           <span className="upload-art" aria-hidden="true">▤</span>
         </div>
         <div className="row upload-actions">
-          <button className="primary-button" disabled={reading} onClick={() => cameraInput.current?.click()}>📷 Sacar foto</button>
+          <button className="primary-button" disabled={reading} onClick={() => directCameraInput.current?.click()}>📷 Sacar foto</button>
           <button className="sec" onClick={() => galleryInput.current?.click()}>▧ Galería</button>
           <button className="sec" onClick={() => { addReviewCard({ source: "manual" }); say(""); }}>＋ Carga manual</button>
         </div>
-        <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden onChange={async event => {
-          await addFiles(event.target.files);
-          event.target.value = "";
-        }} />
         <input ref={galleryInput} type="file" accept="image/*" multiple hidden onChange={async event => {
           await addFiles(event.target.files);
           event.target.value = "";
@@ -1474,27 +1511,6 @@ function App() {
         </section>
       )}
       </>
-      )}
-
-      {activeTab === "audio" && (
-      <section className="card audio-card">
-        <div className="audio-mark" aria-hidden="true">♫</div>
-        <p className="eyebrow">CAPTURA POR VOZ</p>
-        <h2>¿No te dieron comprobante?</h2>
-        <p className="intro-copy">Contá qué compraste y cuánto pagaste. La IA completará los datos para que los revises. Máximo 60 segundos.</p>
-        {audioRecording && (
-          <div className="recording-status" aria-hidden="true">
-            Grabando {String(Math.floor(recordingSeconds / 60)).padStart(2, "0")}:{String(recordingSeconds % 60).padStart(2, "0")}
-          </div>
-        )}
-        <div className="row audio-actions">
-          <button className="primary-button" disabled={reading || audioStarting || audioProcessing} onClick={audioRecording ? () => stopAudioRecording() : startAudioRecording}>
-            {audioRecording ? "Detener y analizar" : audioStarting ? "Activando micrófono…" : audioProcessing ? "Analizando…" : "🎙 Grabar gasto"}
-          </button>
-          {audioRecording && <button className="sec" onClick={() => stopAudioRecording(true)}>Cancelar</button>}
-        </div>
-        <div className={`message${message.error ? " err" : ""}`} role="status">{message.text}</div>
-      </section>
       )}
 
       {activeTab === "history" && (
@@ -1734,45 +1750,59 @@ function App() {
       >
         <div className="scanner-content">
           <div className="scanner-heading">
-            <h2 id="scanner-title">Escanear comprobante</h2>
+            <h2 id="scanner-title">{scannerPrompt ? "Ticket listo" : "Escanear comprobante"}</h2>
             <button type="button" className="icon-button scanner-close" aria-label="Cerrar escáner" onClick={() => setScannerOpen(false)}>×</button>
           </div>
-          <div className="scanner-camera-stage">
-            <svg viewBox="0 0 32 32" aria-hidden="true">
-              <path d="M5 10h5l2-3h8l2 3h5v15H5z" />
-              <circle cx="16" cy="17" r="5" />
-            </svg>
-            <p>La cámara se abrirá al tocar “Tomar foto”. Si no inicia, podés elegir una imagen de la galería.</p>
-          </div>
-          <p className="scanner-hint">Encuadrá el comprobante completo o elegí hasta {MAX_TICKETS} fotos.</p>
-          <div className="scanner-actions">
-            <button type="button" className="primary-button" disabled={reading} onClick={() => directCameraInput.current?.click()}>
-              <span aria-hidden="true">▣</span> Tomar foto
-            </button>
-            <button type="button" className="sec" onClick={() => scannerGalleryInput.current?.click()}>
-              <span aria-hidden="true">▧</span> Galería
-            </button>
-            <button type="button" className="sec" onClick={() => {
-              setActiveTab("tickets");
-              setScannerOpen(false);
-              addReviewCard({ source: "manual" });
-              say("");
-            }}>
-              <span aria-hidden="true">✎</span> Carga manual
-            </button>
-            <button
-              type="button"
-              className="sec"
-              disabled={!queue.length || reading}
-              onClick={() => {
+        {scannerPrompt ? (
+          <>
+            <p className="scanner-hint">
+              {scannerProcessing
+                ? "Enviando el ticket para analizar…"
+                : message.error
+                  ? "No se pudo analizar el ticket. Cerrá este aviso para ver el error y volver a intentarlo."
+                  : "El ticket ya se envió para analizar. ¿Querés escanear otro?"}
+            </p>
+            <div className="scanner-actions">
+              <button type="button" className="primary-button" disabled={scannerProcessing} onClick={() => {
+                setScannerOpen(false);
+                setScannerPrompt(false);
+                directCameraInput.current?.click();
+              }}>
+                <span aria-hidden="true">▣</span> Sacar otro ticket
+              </button>
+              <button type="button" className="sec" disabled={scannerProcessing} onClick={() => {
+                setScannerOpen(false);
+                setScannerPrompt(false);
+              }}>
+                Listo
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="scanner-camera-stage">
+              <svg viewBox="0 0 32 32" aria-hidden="true">
+                <path d="M5 10h5l2-3h8l2 3h5v15H5z" />
+                <circle cx="16" cy="17" r="5" />
+              </svg>
+              <p>No se tomó ninguna foto. Podés elegir una imagen de la galería o cargar los datos a mano.</p>
+            </div>
+            <p className="scanner-hint">Elegí cómo querés registrar este ticket.</p>
+            <div className="scanner-actions">
+              <button type="button" className="sec" onClick={() => scannerGalleryInput.current?.click()}>
+                <span aria-hidden="true">▧</span> Galería
+              </button>
+              <button type="button" className="sec" onClick={() => {
                 setActiveTab("tickets");
                 setScannerOpen(false);
-                readTickets();
-              }}
-            >
-              <span aria-hidden="true">↗</span> {queue.length ? `Leer ${queue.length} foto(s) listas` : "Leer fotos listas"}
-            </button>
-          </div>
+                addReviewCard({ source: "manual" });
+                say("");
+              }}>
+                <span aria-hidden="true">✎</span> Carga manual
+              </button>
+            </div>
+          </>
+        )}
         </div>
       </dialog>
 
@@ -1794,7 +1824,7 @@ function App() {
           className="nav-button"
           aria-label="Escanear ticket"
           disabled={reading || audioStarting || audioRecording || audioProcessing}
-          onClick={() => setScannerOpen(true)}
+          onClick={() => directCameraInput.current?.click()}
         >
           <span className="nav-icon nav-icon-main" aria-hidden="true">
             <svg viewBox="0 0 24 24"><path d="M4 7h3l1.5-2h7L17 7h3v12H4zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z" /></svg>
@@ -1803,40 +1833,66 @@ function App() {
         </button>
         <button
           type="button"
-          className={activeTab === "audio" ? "nav-button active" : "nav-button"}
-          aria-label="Grabar gasto por voz"
-          aria-current={activeTab === "audio" ? "page" : undefined}
-          disabled={reading || audioStarting || audioProcessing}
-          onClick={() => {
-            setActiveTab("audio");
-            if (audioRecording) stopAudioRecording();
-            else startAudioRecording();
+          className="nav-button hold-to-talk"
+          aria-label={audioRecording
+            ? `Grabando ${String(Math.floor(recordingSeconds / 60)).padStart(2, "0")}:${String(recordingSeconds % 60).padStart(2, "0")}. Soltá para enviar`
+            : "Mantené presionado para hablar"}
+          title="Mantené presionado para hablar; soltá para enviar"
+          disabled={reading || audioProcessing}
+          onPointerDown={startAudioHold}
+          onPointerUp={endAudioHold}
+          onPointerCancel={endAudioHold}
+          onKeyDown={event => {
+            if ((event.key === " " || event.key === "Enter") && !event.repeat) startAudioHold(event);
+          }}
+          onKeyUp={event => {
+            if (event.key === " " || event.key === "Enter") endAudioHold(event);
           }}
         >
           <span className="nav-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8" /></svg>
           </span>
-          <span>Audio</span>
+          <span>{audioRecording
+            ? `${String(Math.floor(recordingSeconds / 60)).padStart(2, "0")}:${String(recordingSeconds % 60).padStart(2, "0")}`
+            : audioStarting ? "Conectando" : audioProcessing ? "Enviando" : "Mantener"}</span>
         </button>
       </nav>
 
       <input ref={directCameraInput} type="file" accept="image/*" capture="environment" hidden onChange={async event => {
         if (event.target.files?.length) {
-          setScannerOpen(false);
+          setScannerPrompt(true);
+          setScannerProcessing(true);
+          setScannerOpen(true);
           setActiveTab("tickets");
-          await addFiles(event.target.files, true);
+          try {
+            await addFiles(event.target.files, true);
+          } finally {
+            setScannerProcessing(false);
+          }
         }
         event.target.value = "";
       }} />
-      <input ref={scannerGalleryInput} type="file" accept="image/*" multiple hidden onChange={async event => {
+      <input ref={scannerGalleryInput} type="file" accept="image/*" hidden onChange={async event => {
         if (event.target.files?.length) {
-          setScannerOpen(false);
+          setScannerPrompt(true);
+          setScannerProcessing(true);
+          setScannerOpen(true);
           setActiveTab("tickets");
-          await addFiles(event.target.files, true);
+          try {
+            await addFiles(event.target.files, true);
+          } finally {
+            setScannerProcessing(false);
+          }
         }
         event.target.value = "";
       }} />
 
+      {audioNotice && (
+        <div className="audio-notice" role="alert">
+          <span>{audioNotice}</span>
+          <button type="button" aria-label="Cerrar aviso" onClick={() => setAudioNotice("")}>×</button>
+        </div>
+      )}
       <dialog ref={dialogRef} onCancel={event => { event.preventDefault(); setEditing(null); }}>
         <form onSubmit={saveEdit}>
           <h2>Editar gasto</h2>

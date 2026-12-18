@@ -13,6 +13,7 @@ La ruta `/api/gemini` es una función serverless de Vercel. Para probarla localm
 1. Importá el repositorio en Vercel; detecta Vite y publica la salida de producción.
 2. En **Settings → Environment Variables**, agregá `GEMINI_API_KEY` con una clave nueva de Google AI Studio.
 3. Volvé a desplegar el proyecto.
+4. En **Settings → Domains**, agregá `www.pumpster.com.ar` al proyecto y configurá en el proveedor del dominio los registros DNS que indique Vercel. Si también usás `pumpster.com.ar`, configurá ese dominio para redirigir a `www.pumpster.com.ar`.
 
 La función `api/gemini.js` usa esa variable en el servidor; la clave no se incluye en `index.html` ni se envía al navegador. Este proyecto necesita Vercel (u otro hosting que ejecute una función Node equivalente); un hosting puramente estático no puede ejecutar el endpoint.
 
@@ -22,8 +23,8 @@ La app usa la carpeta compartida `1eEzvST8xUiJTccrMndnsmRSRnFuvSgs2` como almace
 ### Preparar Google
 1. En Google Cloud Console, creá un proyecto y habilitá **Google Drive API**.
 2. Configurá la pantalla de consentimiento OAuth. Agregá como usuarios de prueba la cuenta dedicada que es dueña de Drive y los dueños que van a entrar a la app. Para probar, incluí `galalorenzo860@gmail.com`.
-3. Creá una credencial **OAuth Client ID → Web application**. Agregá este origen autorizado: `https://gastos2-mocha.vercel.app`. Agregá estos redirect URIs:
-   - `https://gastos2-mocha.vercel.app/api/auth/callback`
+3. Creá una credencial **OAuth Client ID → Web application**. Agregá este origen autorizado: `https://www.pumpster.com.ar`. Agregá estos redirect URIs:
+   - `https://www.pumpster.com.ar/api/auth/callback`
    - `https://developers.google.com/oauthplayground` (solo para obtener el token de Drive).
 4. En OAuth 2.0 Playground, abrí la configuración (⚙), activá **Use your own OAuth credentials** y cargá el Client ID y Client Secret. Seleccioná el scope `https://www.googleapis.com/auth/drive`, autorizá con la cuenta dedicada dueña de la carpeta, intercambiá el código por tokens y copiá el **Refresh token** directamente a Vercel. No lo compartas por chat ni lo subas al repositorio.
 5. Si la pantalla OAuth queda en **Testing**, Google puede hacer vencer el refresh token a los 7 días; para uso continuo, publicá la app y completá cualquier verificación que Google requiera para el scope de Drive.
@@ -34,7 +35,7 @@ Configurá estas variables en **Settings → Environment Variables** y volvé a 
 
 | Variable | Valor |
 | --- | --- |
-| `APP_BASE_URL` | `https://gastos2-mocha.vercel.app` |
+| `APP_BASE_URL` | `https://www.pumpster.com.ar` |
 | `APP_SESSION_SECRET` | Secreto aleatorio de al menos 32 caracteres |
 | `GOOGLE_OAUTH_CLIENT_ID` | `762379911335-ao2c8956n7f9q7nv4mvh08435s5d3t2c.apps.googleusercontent.com` |
 | `GOOGLE_OAUTH_CLIENT_SECRET` | Client Secret OAuth |
