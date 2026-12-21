@@ -67,13 +67,27 @@ function mergeNamedEntries(remoteEntries, incomingEntries, keyFor) {
   return [...entries.values()];
 }
 
+function mergeSuppliers(remoteSuppliers, incomingSuppliers) {
+  const suppliers = new Map();
+  [...cleanList(remoteSuppliers), ...cleanList(incomingSuppliers)].forEach(supplier => {
+    if (typeof supplier.id !== "string" || !supplier.id ||
+        typeof supplier.name !== "string" || !supplier.name.trim()) return;
+    suppliers.set(supplier.id, {
+      ...supplier,
+      name: supplier.name.trim(),
+      cuit: typeof supplier.cuit === "string" ? supplier.cuit : "",
+    });
+  });
+  return [...suppliers.values()];
+}
+
 function mergeSnapshots(remote = {}, incoming = {}) {
   const deletedItemIds = new Set(uniqueStrings(remote.deletedItemIds, incoming.deletedItemIds));
   const rules = mergeNamedEntries(remote.merchantRules, incoming.merchantRules, entry =>
     typeof entry.name === "string" ? entry.name.trim().toLowerCase() : "",
   );
   return {
-    version: 1,
+    version: 2,
     updatedAt: new Date().toISOString(),
     items: mergeItems(remote.items, incoming.items, deletedItemIds),
     deletedItemIds: [...deletedItemIds],
@@ -87,6 +101,7 @@ function mergeSnapshots(remote = {}, incoming = {}) {
         : {},
     merchantRules: rules,
     buyerNames: { ...(remote.buyerNames || {}), ...(incoming.buyerNames || {}) },
+    suppliers: mergeSuppliers(remote.suppliers, incoming.suppliers),
   };
 }
 

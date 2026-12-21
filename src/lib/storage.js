@@ -9,7 +9,20 @@ export const DEFAULT_CATEGORIES = [
   "Hogar",
   "Ropa",
   "Ocio",
+  "Insumos",
+  "Mecanizado",
+  "Herramientas",
+  "Ferretería",
   "Servicios",
+  "Otros",
+];
+export const EXTRACTION_CATEGORIES = [
+  "Insumos",
+  "Mecanizado",
+  "Herramientas",
+  "Servicios",
+  "Combustible",
+  "Ferretería",
   "Otros",
 ];
 
@@ -24,6 +37,7 @@ export const STORAGE = {
   budgets: "gastos-tickets-budgets",
   rules: "gastos-tickets-merchant-rules",
   buyerNames: "gastos-tickets-buyer-cuits",
+  suppliers: "gastos-tickets-suppliers",
   deletedItemIds: "gastos-tickets-deleted-items",
 };
 
@@ -47,7 +61,9 @@ export function writeStored(key, value) {
 
 export function initialCategories() {
   const stored = readStored(STORAGE.categories, null);
-  const categories = Array.isArray(stored) && stored.length ? stored : [...DEFAULT_CATEGORIES];
+  const categories = Array.isArray(stored) && stored.length
+    ? [...new Set([...stored, ...EXTRACTION_CATEGORIES])]
+    : [...DEFAULT_CATEGORIES];
   return categories.includes(FALLBACK) ? categories : [...categories, FALLBACK];
 }
 
@@ -73,6 +89,23 @@ export function initialBuyerNames() {
     }
     return names;
   }, {});
+}
+
+export function initialSuppliers() {
+  const stored = readStored(STORAGE.suppliers, []);
+  return Array.isArray(stored)
+    ? stored.filter(supplier =>
+        supplier &&
+        typeof supplier.id === "string" &&
+        typeof supplier.name === "string" &&
+        supplier.name.trim(),
+      )
+      .map(supplier => ({
+        ...supplier,
+        name: supplier.name.trim(),
+        cuit: typeof supplier.cuit === "string" ? supplier.cuit : "",
+      }))
+    : [];
 }
 
 export function initialDeletedItemIds() {
@@ -115,6 +148,18 @@ export function mergeSharedSnapshots(local = {}, remote = {}) {
     : null;
   const localBuyerNames = local.buyerNames && typeof local.buyerNames === "object" ? local.buyerNames : {};
   const remoteBuyerNames = remote.buyerNames && typeof remote.buyerNames === "object" ? remote.buyerNames : {};
+  const suppliersById = new Map();
+  [
+    ...(Array.isArray(local.suppliers) ? local.suppliers : []),
+    ...(Array.isArray(remote.suppliers) ? remote.suppliers : []),
+  ]
+    .filter(supplier =>
+      supplier &&
+      typeof supplier.id === "string" &&
+      typeof supplier.name === "string" &&
+      supplier.name.trim(),
+    )
+    .forEach(supplier => suppliersById.set(supplier.id, supplier));
 
   return {
     items: [...itemsById.values()].sort((a, b) =>
@@ -130,5 +175,6 @@ export function mergeSharedSnapshots(local = {}, remote = {}) {
     budgets: { ...(remoteBudgets || localBudgets) },
     merchantRules: [...rulesByName.values()],
     buyerNames: { ...localBuyerNames, ...remoteBuyerNames },
+    suppliers: [...suppliersById.values()],
   };
 }

@@ -28,6 +28,7 @@ export default function MovementRow({
   categories,
   palette,
   buyerNames,
+  suppliers,
   onEdit,
   onDelete,
 }) {
@@ -41,8 +42,10 @@ export default function MovementRow({
       ? "Carga manual"
       : item.invoiceType
         ? formatInvoiceType(item.invoiceType)
-        : "Comprobante";
+        : item.isInvoiced ? "Comprobante facturado" : "Comprobante";
   const buyerName = buyerNames[cuitDigits(item.buyerCuit)] || item.buyerName || "Sin nombre";
+  const supplier = suppliers.find(entry => entry.id === item.supplierId);
+  const isInvoiced = Boolean(item.isInvoiced || (item.invoiceType && item.invoiceType !== "No identificada"));
 
   useEffect(() => {
     if (detailsOpen && !dialogRef.current?.open) dialogRef.current?.showModal();
@@ -64,7 +67,7 @@ export default function MovementRow({
           </span>
           <span className="movement-description">
             <strong>{item.name}</strong>
-            <span>{item.cat} · {shortDate(item.date)}</span>
+            <span>{item.concept ? `${item.concept} · ` : ""}{item.cat} · {shortDate(item.date)}</span>
           </span>
           <span className="movement-amount">{money(item.total)}</span>
           <span className="movement-chevron" aria-hidden="true">⌕</span>
@@ -114,11 +117,24 @@ export default function MovementRow({
           >×</button>
         </div>
         <div className="movement-dialog-grid">
-          <Detail label="Comercio" value={item.name || "Sin nombre"} />
+          <Detail label="Proveedor" value={item.name || "Sin nombre"} />
           <Detail label="Categoría" value={item.cat} />
+          <Detail label="CUIT proveedor" value={supplier?.cuit || "No registrado"} />
           <Detail label="Total" value={money(item.total)} />
+          <Detail label="Concepto" value={item.concept || "No especificado"} />
           <Detail label="Origen" value={sourceLabel} />
           <Detail label="Fecha del gasto" value={shortDate(item.date)} />
+          <Detail label="Estado de pago" value={item.paymentStatus || "No especificado"} />
+          {item.paymentStatus === "Pagado" && (
+            <>
+              <Detail label="Cuenta de pago" value={item.paymentAccount || "No especificada"} />
+              <Detail label="Fecha de pago" value={item.paidAt ? shortDate(item.paidAt) : "No registrada"} />
+            </>
+          )}
+          <Detail label="Facturado" value={isInvoiced ? "Sí" : "No"} />
+          <Detail label="Factura / CAE" value={item.invoiceNumber || "No registrado"} />
+          <Detail label="IVA" value={item.taxAmount == null ? "No discriminado" : money(item.taxAmount)} />
+          <Detail label="Estado de entrega" value={item.deliveryStatus || "No especificado"} />
           <Detail label="Comprador" value={buyerName} />
           <Detail label="CUIT" value={item.buyerCuit ? formatCuit(item.buyerCuit) : "No registrado"} />
           <Detail label="Fecha de subida" value={item.uploadedAt ? dateTime(item.uploadedAt) : "No registrada"} />

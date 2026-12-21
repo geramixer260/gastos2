@@ -18,7 +18,9 @@ La ruta `/api/gemini` es una función serverless de Vercel. Para probarla localm
 La función `api/gemini.js` usa esa variable en el servidor; la clave no se incluye en `index.html` ni se envía al navegador. Este proyecto necesita Vercel (u otro hosting que ejecute una función Node equivalente); un hosting puramente estático no puede ejecutar el endpoint.
 
 ## Sincronización privada con Google Drive
-La app usa la carpeta compartida `1eEzvST8xUiJTccrMndnsmRSRnFuvSgs2` como almacenamiento central. Guarda un archivo `gastos2-data.json` con los gastos, categorías, presupuestos y asociaciones de CUIT, y sube la foto del comprobante cuando confirmás el gasto. Los cambios se sincronizan automáticamente y se consultan cada 25 segundos. Las fotos y los datos compartidos solo se entregan a usuarios que hayan iniciado sesión con una cuenta autorizada.
+La app usa la carpeta compartida `1eEzvST8xUiJTccrMndnsmRSRnFuvSgs2` como almacenamiento central. Guarda un archivo `gastos2-data.json` con los gastos, proveedores, categorías, presupuestos y asociaciones de CUIT, y sube la foto del comprobante cuando confirmás el gasto. Los cambios se sincronizan automáticamente y se consultan cada 25 segundos. Las fotos y los datos compartidos solo se entregan a usuarios que hayan iniciado sesión con una cuenta autorizada.
+
+Cada gasto conserva proveedor (`supplierId`), concepto, estado de facturación, factura/CAE, IVA, entrega y estado de pago. Los gastos pendientes se suman por proveedor; los pagados se registran como egresos de la cuenta elegida y la fecha de pago queda separada de la fecha del comprobante. Los proveedores se guardan en la misma copia compartida y se ofrecen a Gemini para reutilizar sus nombres y CUIT.
 
 ### Preparar Google
 1. En Google Cloud Console, creá un proyecto y habilitá **Google Drive API**.
@@ -50,8 +52,8 @@ Configurá estas variables en **Settings → Environment Variables** y volvé a 
 1. Ingresá con una cuenta Google autorizada. El modelo inicial es `gemini-3.5-flash-lite`; podés cambiarlo en ⚙.
 2. Tocá **Escanear** en el centro de la barra inferior para abrir la cámara y analizar el comprobante automáticamente. También podés sacar fotos (📷) o elegir varias de la galería (🖼): hasta 6 por tanda.
 3. Si no te dieron comprobante, tocá **Audio** para grabar hasta 60 segundos describiendo el gasto. Al detener, la IA propone el comercio, la fecha, el importe y la categoría.
-4. Revisá los datos reconocidos y guardá. La foto y el registro se suben a Drive al confirmar; si no se puede subir una foto, ese gasto no se confirma.
-5. El resumen mensual está dentro de **Gastos**, donde también podés buscar comercios, filtrar categorías y fechas, y ver el gasto mes a mes.
+4. Revisá proveedor, fecha, monto, concepto, estado de pago y demás datos antes de guardar. Si está pagado, elegí la cuenta de pago; si está pendiente, se agrega a la deuda del proveedor. La foto y el registro se suben a Drive al confirmar; si no se puede subir una foto, ese gasto no se confirma.
+5. El resumen mensual está dentro de **Gastos**: incluye egresos pagados por cuenta y deuda pendiente por proveedor, además de búsqueda, filtros y gasto mes a mes.
 6. Si corregís la categoría de un gasto, la app recuerda esa categoría para los próximos tickets del mismo comercio. Podés editar o borrar esas reglas desde ⚙.
 
 ## Instalar en el teléfono

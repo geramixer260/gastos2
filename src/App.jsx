@@ -8,7 +8,6 @@ import {
   FALLBACK,
   findRule,
   formatCuit,
-  formatInvoiceType,
   isValidCuit,
   makeId,
   money,
@@ -22,14 +21,107 @@ import {
   initialCategories,
   initialDeletedItemIds,
   initialRules,
+  initialSuppliers,
   MAX_AUDIO_SECONDS,
   MAX_TICKETS,
   mergeSharedSnapshots,
   MODEL_DEFAULT,
   readStored,
+  EXTRACTION_CATEGORIES,
   STORAGE,
   writeStored,
 } from "./lib/storage";
+
+const PAYMENT_ACCOUNTS = ["Efectivo", "Banco", "Mercado Pago", "Tarjeta", "Cheque"];
+const PAYMENT_STATUSES = ["Pagado", "Pendiente"];
+const DELIVERY_STATUSES = ["Entregado", "Pendiente"];
+const NEW_SUPPLIER = "__new__";
+const EXPENSE_RESPONSE_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    proveedor: { type: "STRING", nullable: true },
+    cuit_proveedor: { type: "STRING", nullable: true },
+    fecha: { type: "STRING", nullable: true },
+    concepto: { type: "STRING" },
+    categoria: { type: "STRING", enum: EXTRACTION_CATEGORIES },
+    monto_total: { type: "NUMBER", nullable: true },
+    es_facturado: { type: "BOOLEAN" },
+    nro_factura_cae: { type: "STRING", nullable: true },
+    iva_monto: { type: "NUMBER", nullable: true },
+    estado_pago: { type: "STRING", enum: PAYMENT_STATUSES, nullable: true },
+    cuenta_pago: { type: "STRING", enum: PAYMENT_ACCOUNTS, nullable: true },
+    estado_entrega: { type: "STRING", enum: DELIVERY_STATUSES },
+  },
+  required: [
+    "proveedor",
+    "cuit_proveedor",
+    "fecha",
+    "concepto",
+    "categoria",
+    "monto_total",
+    "es_facturado",
+    "nro_factura_cae",
+    "iva_monto",
+    "estado_pago",
+    "cuenta_pago",
+    "estado_entrega",
+  ],
+};
+
+function supplierNameKey(value) {
+  return normalize(value)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\b(s\.?a\.?|s\.?r\.?l\.?|s\.?a\.?s\.?)\b/gi, "")
+    .replace(/[^a-z0-9]/g, "");
+}
+
+function findSupplierMatch(suppliers, name, cuit) {
+  const digits = cuitDigits(cuit);
+  return suppliers.find(supplier => {
+    const savedCuit = cuitDigits(supplier.cuit);
+    if (digits && savedCuit === digits) return true;
+    if (digits && savedCuit && savedCuit !== digits) return false;
+    return normalize(supplier.name) === normalize(name) ||
+      (supplierNameKey(name) && supplierNameKey(supplier.name) === supplierNameKey(name));
+  });
+}
+
+function extractedReview(receipt, suppliers, source, url = "") {
+  const supplierName = typeof receipt.proveedor === "string" ? receipt.proveedor.trim() : "";
+  const supplierCuit = typeof receipt.cuit_proveedor === "string" || typeof receipt.cuit_proveedor === "number"
+    ? String(receipt.cuit_proveedor).trim()
+    : "";
+  const supplier = findSupplierMatch(suppliers, supplierName, supplierCuit);
+  const total = typeof receipt.monto_total === "number" && Number.isFinite(receipt.monto_total)
+    ? String(receipt.monto_total)
+    : "";
+  const taxAmount = typeof receipt.iva_monto === "number" && Number.isFinite(receipt.iva_monto)
+    ? String(receipt.iva_monto)
+    : "";
+  return {
+    source,
+    url,
+    name: supplier?.name || supplierName,
+    supplierId: supplier?.id || (supplierName ? NEW_SUPPLIER : ""),
+    supplierName: supplier?.name || supplierName,
+    supplierCuit: supplier?.cuit || supplierCuit,
+    date: typeof receipt.fecha === "string" && /^\d{4}-\d{2}-\d{2}$/.test(receipt.fecha)
+      ? receipt.fecha
+      : "",
+    concept: typeof receipt.concepto === "string" ? receipt.concepto : "",
+    total,
+    cat: EXTRACTION_CATEGORIES.includes(receipt.categoria) ? receipt.categoria : FALLBACK,
+    isInvoiced: typeof receipt.es_facturado === "boolean" ? receipt.es_facturado : false,
+    invoiceNumber: typeof receipt.nro_factura_cae === "string" ? receipt.nro_factura_cae : "",
+    taxAmount,
+    paymentStatus: PAYMENT_STATUSES.includes(receipt.estado_pago) ? receipt.estado_pago : "",
+    paymentAccount: PAYMENT_ACCOUNTS.includes(receipt.cuenta_pago) ? receipt.cuenta_pago : "",
+    deliveryStatus: DELIVERY_STATUSES.includes(receipt.estado_entrega) ? receipt.estado_entrega : "Entregado",
+    buyerCuit: "",
+    buyerName: "",
+  };
+}
 
 function previousMonth(month) {
   const [year, monthNumber] = month.split("-").map(Number);
@@ -47,6 +139,7 @@ function App() {
   const [budgets, setBudgets] = useState(initialBudgets);
   const [merchantRules, setMerchantRules] = useState(initialRules);
   const [buyerNames, setBuyerNames] = useState(initialBuyerNames);
+  const [suppliers, setSuppliers] = useState(initialSuppliers);
   const [deletedItemIds, setDeletedItemIds] = useState(initialDeletedItemIds);
   const [authEmail, setAuthEmail] = useState("");
   const [authName, setAuthName] = useState("");
@@ -110,7 +203,8 @@ function App() {
     budgets,
     merchantRules,
     buyerNames,
-  }), [items, deletedItemIds, categories, budgets, merchantRules, buyerNames]);
+    suppliers,
+  }), [items, deletedItemIds, categories, budgets, merchantRules, buyerNames, suppliers]);
   const sharedSnapshotRef = useRef(sharedSnapshot);
   sharedSnapshotRef.current = sharedSnapshot;
 
@@ -122,6 +216,7 @@ function App() {
     setBudgets(current => JSON.stringify(current) === JSON.stringify(merged.budgets) ? current : merged.budgets);
     setMerchantRules(current => JSON.stringify(current) === JSON.stringify(merged.merchantRules) ? current : merged.merchantRules);
     setBuyerNames(current => JSON.stringify(current) === JSON.stringify(merged.buyerNames) ? current : merged.buyerNames);
+    setSuppliers(current => JSON.stringify(current) === JSON.stringify(merged.suppliers) ? current : merged.suppliers);
   }
 
   async function callDrive(payload) {
@@ -156,6 +251,9 @@ function App() {
   useEffect(() => {
     if (!writeStored(STORAGE.buyerNames, buyerNames)) setMessage({ text: "No se pudieron guardar los nombres asociados a CUIT en este navegador.", error: true });
   }, [buyerNames]);
+  useEffect(() => {
+    if (!writeStored(STORAGE.suppliers, suppliers)) setMessage({ text: "No se pudieron guardar los proveedores en este navegador.", error: true });
+  }, [suppliers]);
   useEffect(() => {
     if (!writeStored(STORAGE.deletedItemIds, deletedItemIds)) setMessage({ text: "No se pudieron guardar los cambios pendientes de sincronización.", error: true });
   }, [deletedItemIds]);
@@ -313,6 +411,11 @@ function App() {
     setAudioProcessing(true);
     say("Enviando el audio a la IA…");
     try {
+      const supplierDirectory = suppliers.map(supplier => ({
+        id: supplier.id,
+        nombre: supplier.name,
+        cuit: supplier.cuit || null,
+      }));
       const response = await fetch("/api/gemini", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -320,11 +423,15 @@ function App() {
           model,
           contents: [{
             parts: [
-              { text: `Escuchá este audio en español y registrá el gasto que describe. Devolvé SOLO un objeto JSON con las claves "comercio" (string; si no se entiende, "Sin identificar"), "fecha" (YYYY-MM-DD; si no se menciona, usá hoy: ${today()}), "total" (número en pesos argentinos, sin separadores de miles; si no se entiende, 0) y "categoria" (una de: ${categories.join(", ")}). Interpretá correctamente importes dichos en palabras y fechas relativas con respecto a hoy. No inventes un importe. Si la categoría no está clara, usá "Otros".` },
+              { text: `Escuchá este audio en español y registrá el gasto que describe. Respondé SOLO un objeto JSON válido con exactamente estas claves y tipos: {"proveedor": string|null, "cuit_proveedor": string|null, "fecha": "YYYY-MM-DD"|null, "concepto": string, "categoria": "Insumos"|"Mecanizado"|"Herramientas"|"Servicios"|"Combustible"|"Ferretería"|"Otros", "monto_total": number|null, "es_facturado": boolean, "nro_factura_cae": string|null, "iva_monto": number|null, "estado_pago": "Pagado"|"Pendiente"|null, "cuenta_pago": "Efectivo"|"Banco"|"Mercado Pago"|"Tarjeta"|"Cheque"|null, "estado_entrega": "Entregado"|"Pendiente"}. No agregues claves, comentarios ni Markdown. Importes en pesos argentinos como número decimal puro, sin signo ni separadores de miles. Para todo dato incierto devolvé null; concepto debe ser "" si no se entiende, categoria "Otros" si no está clara, es_facturado false si el audio no dice que es factura A/B/C o tiene CAE, y estado_entrega "Entregado" si no se menciona. Si se menciona deuda, cuenta corriente o que se pagará después, estado_pago es "Pendiente"; si se indica que ya se pagó, "Pagado"; de lo contrario null. cuenta_pago solo si se menciona explícitamente y estado_pago es Pagado. Interpretá importes dichos en palabras y fechas relativas respecto de hoy (${today()}), pero si la fecha no se menciona y no puede determinarse, fecha null. Proveedores guardados (si el audio coincide con alguno, devolvé exactamente el nombre y CUIT de la lista para evitar duplicados): ${JSON.stringify(supplierDirectory)}.` },
               { inline_data: { mime_type: blob.type || "audio/webm", data: await readFileAsBase64(blob) } },
             ],
           }],
-          generationConfig: { responseMimeType: "application/json", temperature: 0 },
+          generationConfig: {
+            responseMimeType: "application/json",
+            responseSchema: EXPENSE_RESPONSE_SCHEMA,
+            temperature: 0,
+          },
         }),
       });
       const data = await response.json();
@@ -337,13 +444,7 @@ function App() {
       const responseParts = data.candidates?.[0]?.content?.parts || [];
       const result = JSON.parse(responseParts.map(part => part.text || "").join("").replace(/```json|```/g, "").trim());
       const receipt = Array.isArray(result) ? result[0] || {} : result;
-      addReviewCard({
-        source: "audio",
-        name: receipt.comercio ? String(receipt.comercio) : "",
-        date: /^\d{4}-\d{2}-\d{2}$/.test(receipt.fecha || "") ? receipt.fecha : today(),
-        total: Number(receipt.total) > 0 ? Number(receipt.total) : "",
-        cat: categories.includes(receipt.categoria) ? receipt.categoria : FALLBACK,
-      });
+      addReviewCard(extractedReview(receipt, suppliers, "audio"));
       setActiveTab("tickets");
       say("Listo. Revisá los datos del gasto antes de guardarlo.");
       setAudioNotice("");
@@ -480,20 +581,33 @@ function App() {
   }
 
   function addReviewCard(receipt) {
-    const matchedRule = findRule(merchantRules, receipt.name || "");
-    const suggested = categories.includes(receipt.cat) ? receipt.cat : FALLBACK;
+    const name = receipt.name || receipt.supplierName || "";
+    const matchedRule = findRule(merchantRules, name);
+    const suggested = categories.includes(receipt.cat) || EXTRACTION_CATEGORIES.includes(receipt.cat)
+      ? receipt.cat
+      : FALLBACK;
     const category = matchedRule?.cat || suggested;
     const buyerCuit = String(receipt.buyerCuit || "").trim();
     const buyerKey = cuitDigits(buyerCuit);
     setReviews(current => [...current, {
       id: makeId(),
-      name: receipt.name || "",
-      date: receipt.date || today(),
+      name,
+      date: receipt.date ?? (receipt.source === "manual" ? today() : ""),
+      concept: receipt.concept || "",
       total: receipt.total ?? "",
       cat: category,
       initialCat: category,
       catTouched: false,
       source: receipt.source || "ticket",
+      supplierId: receipt.supplierId || "",
+      supplierName: receipt.supplierName || name,
+      supplierCuit: receipt.supplierCuit || "",
+      isInvoiced: receipt.isInvoiced ?? false,
+      invoiceNumber: receipt.invoiceNumber || "",
+      taxAmount: receipt.taxAmount ?? "",
+      paymentStatus: receipt.paymentStatus || "",
+      paymentAccount: receipt.paymentAccount || "",
+      deliveryStatus: receipt.deliveryStatus || "Entregado",
       invoiceType: receipt.invoiceType || "",
       buyerCuit,
       buyerName: buyerNames[buyerKey] || receipt.buyerName || "",
@@ -538,13 +652,18 @@ function App() {
     setReading(true);
     say(`Leyendo ${batch.length} ticket(s)…`);
     try {
+      const supplierDirectory = suppliers.map(supplier => ({
+        id: supplier.id,
+        nombre: supplier.name,
+        cuit: supplier.cuit || null,
+      }));
       const parts = [];
       for (let index = 0; index < batch.length; index += 1) {
         parts.push({ text: `Imagen ${index + 1}:` });
         parts.push({ inline_data: { mime_type: "image/jpeg", data: await readFileAsBase64(batch[index].blob) } });
       }
       parts.push({
-        text: `Sos un lector de tickets y facturas de Argentina. Te paso ${batch.length} imagen(es); cada una es un comprobante distinto. Devolvé SOLO un array JSON con exactamente ${batch.length} objetos, uno por imagen y en el mismo orden. Cada objeto tiene las claves: "comercio" (string), "fecha" (string YYYY-MM-DD, o "" si no se ve), "total" (número con punto decimal, ej 15432.50; el total final a pagar), "categoria" (una de: ${categories.join(", ")}), "tipo_factura" (una de "A", "B", "C", "E", "T" o "No identificada"), "cuit_comprador" (string, los 11 dígitos del CUIT del comprador/receptor, o "" si no aparece claramente) y "nombre_comprador" (string, solo si aparece asociado explícitamente al comprador, o ""). REGLA CRÍTICA: el CUIT pedido es únicamente el del comprador/receptor/cliente. Buscalo solo en la sección identificada como comprador, receptor o cliente; nunca uses el CUIT del emisor, vendedor, proveedor o comercio, que suele aparecer en el encabezado. Si solo aparece el CUIT del emisor, devolvé "" para cuit_comprador. No deduzcas ni copies un CUIT de otra sección. Devolvé los 11 dígitos completos tal como se leen, sin inventar dígitos. Identificá el tipo de factura por la letra destacada y/o el código del comprobante (001=A, 006=B, 011=C); E y T también son tipos válidos. Si no es una factura, la letra/código no se ve con claridad o hay duda, respondé "No identificada"; no infieras el tipo por quién emite o recibe. En A suele discriminarse el IVA; en B/C el total suele mostrarse sin discriminarlo. Los números argentinos usan punto para miles y coma para decimales: convertí bien. Si un dato no se lee, usá "" o 0.`,
+        text: `Sos un lector de comprobantes de gastos de Argentina. Te paso ${batch.length} imagen(es), cada una corresponde a un comprobante distinto. Devolvé SOLO un array JSON válido de exactamente ${batch.length} objetos, uno por imagen y en el mismo orden. Cada objeto debe contener exactamente estas claves y tipos: {"proveedor": string|null, "cuit_proveedor": string|null, "fecha": "YYYY-MM-DD"|null, "concepto": string, "categoria": "Insumos"|"Mecanizado"|"Herramientas"|"Servicios"|"Combustible"|"Ferretería"|"Otros", "monto_total": number|null, "es_facturado": boolean, "nro_factura_cae": string|null, "iva_monto": number|null, "estado_pago": "Pagado"|"Pendiente"|null, "cuenta_pago": "Efectivo"|"Banco"|"Mercado Pago"|"Tarjeta"|"Cheque"|null, "estado_entrega": "Entregado"|"Pendiente"}. No agregues claves, comentarios ni Markdown. Interpretá números argentinos (punto para miles, coma para decimales) y devolvé montos como número decimal puro, sin signo ni separadores de miles. No inventes: dato incierto -> null; concepto -> "" si no se entiende; categoria -> "Otros" si no está clara; es_facturado -> true solo si se ve que es factura A/B/C o hay CAE, false si es remito/ticket interno o no se confirma; estado_entrega -> "Entregado" si no se especifica. Si menciona deuda, cuenta corriente o pago futuro, estado_pago "Pendiente"; si muestra o dice que ya pagó, "Pagado"; si no es claro, null. cuenta_pago solo si figura explícitamente y estado_pago es Pagado. El total debe ser el total final del comprobante; iva_monto solo si se discrimina explícitamente, nro_factura_cae solo si se lee claramente. El CUIT solicitado es el del proveedor/emisor, nunca el del comprador. Proveedores ya guardados (si coincide, copiá exactamente el nombre y CUIT de esta lista para evitar duplicados): ${JSON.stringify(supplierDirectory)}.`,
       });
       const response = await fetch("/api/gemini", {
         method: "POST",
@@ -552,7 +671,14 @@ function App() {
         body: JSON.stringify({
           model,
           contents: [{ parts }],
-          generationConfig: { responseMimeType: "application/json", temperature: 0 },
+          generationConfig: {
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: "ARRAY",
+              items: EXPENSE_RESPONSE_SCHEMA,
+            },
+            temperature: 0,
+          },
         }),
       });
       const data = await response.json();
@@ -567,20 +693,7 @@ function App() {
       const receipts = Array.isArray(parsed) ? parsed : [parsed];
       batch.forEach((file, index) => {
         const result = receipts[index] || {};
-        addReviewCard({
-          url: file.url,
-          name: result.comercio ? String(result.comercio) : "",
-          date: /^\d{4}-\d{2}-\d{2}$/.test(result.fecha || "") ? result.fecha : today(),
-          total: Number(result.total) > 0 ? Number(result.total) : "",
-          cat: categories.includes(result.categoria) ? result.categoria : FALLBACK,
-          invoiceType: ["A", "B", "C", "E", "T"].includes(String(result.tipo_factura || "").trim().toUpperCase())
-            ? String(result.tipo_factura).trim().toUpperCase()
-            : "No identificada",
-          buyerCuit: typeof result.cuit_comprador === "string" || typeof result.cuit_comprador === "number"
-            ? String(result.cuit_comprador)
-            : "",
-          buyerName: typeof result.nombre_comprador === "string" ? result.nombre_comprador : "",
-        });
+        addReviewCard(extractedReview(result, suppliers, "ticket", file.url));
       });
       setQueue(current => current.filter(file => !batch.includes(file)));
       say(receipts.length !== batch.length
@@ -614,6 +727,7 @@ function App() {
     if (saving) return { saved: 0, duplicateCount: 0, invalidCount: cardsToSave.length };
     setSaving(true);
     const nextItems = [...items];
+    const nextSuppliers = [...suppliers];
     const savedIds = [];
     const learnedRules = [];
     const learnedBuyerNames = {};
@@ -624,11 +738,53 @@ function App() {
     try {
       for (const card of cardsToSave) {
         const total = Number.parseFloat(card.total);
-        const name = card.name.trim() || "Sin nombre";
+        const supplierName = String(card.supplierName || card.name || "").trim();
+        const supplierCuit = cuitDigits(card.supplierCuit);
+        const selectedSupplier = nextSuppliers.find(supplier => supplier.id === card.supplierId);
+        const matchedSupplier = selectedSupplier || findSupplierMatch(nextSuppliers, supplierName, supplierCuit);
+        const supplier = matchedSupplier || {
+          id: makeId(),
+          name: supplierName,
+          cuit: supplierCuit ? formatCuit(supplierCuit) : "",
+          updatedAt: new Date().toISOString(),
+        };
+        const name = supplier.name;
         const buyerKey = cuitDigits(card.buyerCuit);
         const buyerName = learnedBuyerNames[buyerKey] || String(card.buyerName || "").trim() || buyerNames[buyerKey] || "";
         if (!(total > 0) || !card.date) {
-          updateReview(card.id, { warning: "Falta la fecha o el total.", duplicate: false });
+          updateReview(card.id, { warning: "Completá una fecha y un monto total válido.", duplicate: false });
+          invalidCount += 1;
+          continue;
+        }
+        if (!supplierName || (!matchedSupplier && !supplier.name)) {
+          updateReview(card.id, { warning: "Seleccioná un proveedor o creá uno nuevo.", duplicate: false });
+          invalidCount += 1;
+          continue;
+        }
+        if (supplierCuit && !isValidCuit(supplierCuit)) {
+          updateReview(card.id, { warning: "El CUIT del proveedor no es válido. Corregilo o dejalo vacío.", duplicate: false });
+          invalidCount += 1;
+          continue;
+        }
+        if (matchedSupplier && supplierCuit && cuitDigits(matchedSupplier.cuit) &&
+            supplierCuit !== cuitDigits(matchedSupplier.cuit)) {
+          updateReview(card.id, { warning: "El CUIT no coincide con el proveedor seleccionado. Revisá el proveedor o el CUIT.", duplicate: false });
+          invalidCount += 1;
+          continue;
+        }
+        if (!PAYMENT_STATUSES.includes(card.paymentStatus)) {
+          updateReview(card.id, { warning: "Indicá si el gasto está pagado o pendiente.", duplicate: false });
+          invalidCount += 1;
+          continue;
+        }
+        if (card.paymentStatus === "Pagado" && !PAYMENT_ACCOUNTS.includes(card.paymentAccount)) {
+          updateReview(card.id, { warning: "Seleccioná la cuenta de pago utilizada.", duplicate: false });
+          invalidCount += 1;
+          continue;
+        }
+        const taxAmount = card.taxAmount === "" ? null : Number.parseFloat(card.taxAmount);
+        if (taxAmount !== null && (!Number.isFinite(taxAmount) || taxAmount < 0)) {
+          updateReview(card.id, { warning: "El monto de IVA debe ser un número igual o mayor que cero.", duplicate: false });
           invalidCount += 1;
           continue;
         }
@@ -643,7 +799,7 @@ function App() {
           continue;
         }
         const duplicate = nextItems.some(item =>
-          item.name.trim().toLowerCase() === name.toLowerCase() &&
+          normalize(item.name) === normalize(name) &&
           item.date === card.date &&
           Math.abs(item.total - total) < 0.005,
         );
@@ -680,12 +836,26 @@ function App() {
           }
         }
 
+        if (!matchedSupplier) nextSuppliers.push(supplier);
+        else if (!supplier.cuit && supplierCuit) {
+          supplier.cuit = formatCuit(supplierCuit);
+          supplier.updatedAt = new Date().toISOString();
+        }
         nextItems.push({
           id,
           name,
           date: card.date,
           total,
           cat: card.cat,
+          concept: String(card.concept || "").trim(),
+          supplierId: supplier.id,
+          isInvoiced: Boolean(card.isInvoiced),
+          invoiceNumber: String(card.invoiceNumber || "").trim(),
+          taxAmount,
+          paymentStatus: card.paymentStatus,
+          paymentAccount: card.paymentStatus === "Pagado" ? card.paymentAccount : "",
+          paidAt: card.paymentStatus === "Pagado" ? today() : "",
+          deliveryStatus: DELIVERY_STATUSES.includes(card.deliveryStatus) ? card.deliveryStatus : "Entregado",
           invoiceType: card.invoiceType,
           updatedAt: new Date().toISOString(),
           uploadedByName: authName || authEmail.split("@")[0] || "Usuario",
@@ -706,6 +876,7 @@ function App() {
 
       if (savedIds.length) {
         setItems(nextItems);
+        setSuppliers(nextSuppliers);
         reviews.filter(card => savedIds.includes(card.id) && card.url).forEach(card => URL.revokeObjectURL(card.url));
         setReviews(current => current.filter(card => !savedIds.includes(card.id)));
         setMonth(latestMonth);
@@ -748,6 +919,13 @@ function App() {
       date: item.date,
       total: String(item.total),
       cat: item.cat,
+      concept: item.concept || "",
+      isInvoiced: Boolean(item.isInvoiced || (item.invoiceType && item.invoiceType !== "No identificada")),
+      invoiceNumber: item.invoiceNumber || "",
+      taxAmount: item.taxAmount == null ? "" : String(item.taxAmount),
+      paymentStatus: item.paymentStatus || "",
+      paymentAccount: item.paymentAccount || "",
+      deliveryStatus: item.deliveryStatus || "Entregado",
       buyerCuit: item.buyerCuit || "",
       buyerName: buyerNames[cuitDigits(item.buyerCuit)] || item.buyerName || "",
     });
@@ -769,6 +947,19 @@ function App() {
       say("Completá una fecha y un total válido.", true);
       return;
     }
+    if (!PAYMENT_STATUSES.includes(editValues.paymentStatus)) {
+      say("Indicá si el gasto está pagado o pendiente.", true);
+      return;
+    }
+    if (editValues.paymentStatus === "Pagado" && !PAYMENT_ACCOUNTS.includes(editValues.paymentAccount)) {
+      say("Seleccioná la cuenta de pago utilizada.", true);
+      return;
+    }
+    const taxAmount = editValues.taxAmount === "" ? null : Number.parseFloat(editValues.taxAmount);
+    if (taxAmount !== null && (!Number.isFinite(taxAmount) || taxAmount < 0)) {
+      say("El monto de IVA debe ser un número igual o mayor que cero.", true);
+      return;
+    }
     const name = editValues.name.trim() || "Sin nombre";
     const buyerKey = cuitDigits(editValues.buyerCuit);
     const buyerName = String(editValues.buyerName || "").trim() || buyerNames[buyerKey] || "";
@@ -787,6 +978,16 @@ function App() {
           date: editValues.date,
           total,
           cat: editValues.cat,
+          concept: String(editValues.concept || "").trim(),
+          isInvoiced: Boolean(editValues.isInvoiced),
+          invoiceNumber: String(editValues.invoiceNumber || "").trim(),
+          taxAmount,
+          paymentStatus: editValues.paymentStatus,
+          paymentAccount: editValues.paymentStatus === "Pagado" ? editValues.paymentAccount : "",
+          paidAt: editValues.paymentStatus === "Pagado"
+            ? editing.paymentStatus === "Pagado" ? editing.paidAt || editing.date : today()
+            : "",
+          deliveryStatus: DELIVERY_STATUSES.includes(editValues.deliveryStatus) ? editValues.deliveryStatus : "Entregado",
           updatedAt: new Date().toISOString(),
           ...(buyerKey ? { buyerCuit: formatCuit(buyerKey), buyerName } : { buyerCuit: "", buyerName: "" }),
         }
@@ -894,7 +1095,7 @@ function App() {
     download(
       `gastos-copia-${today()}.json`,
       JSON.stringify({
-        version: 3,
+        version: 4,
         exportado: new Date().toISOString(),
         categorias: categories,
         gastos: items,
@@ -902,6 +1103,7 @@ function App() {
         presupuestos: budgets,
         reglasComercio: merchantRules,
         compradoresCuit: buyerNames,
+        proveedores: suppliers,
       }),
       "application/json",
     );
@@ -922,6 +1124,28 @@ function App() {
       });
       const incomingItems = (Array.isArray(data.gastos) ? data.gastos : [])
         .filter(item => item && typeof item.date === "string" && Number(item.total) > 0);
+      const nextSuppliers = [...suppliers];
+      const supplierIdMap = new Map();
+      (Array.isArray(data.proveedores) ? data.proveedores : []).forEach(supplier => {
+        if (!supplier || typeof supplier.name !== "string" || !supplier.name.trim()) return;
+        const cuit = cuitDigits(supplier.cuit);
+        if (cuit && !isValidCuit(cuit)) return;
+        const existing = findSupplierMatch(nextSuppliers, supplier.name, cuit);
+        if (existing) {
+          if (supplier.id) supplierIdMap.set(String(supplier.id), existing.id);
+          if (!existing.cuit && cuit) existing.cuit = formatCuit(cuit);
+          return;
+        }
+        const id = typeof supplier.id === "string" && supplier.id ? supplier.id : makeId();
+        const imported = {
+          id,
+          name: supplier.name.trim(),
+          cuit: cuit ? formatCuit(cuit) : "",
+          updatedAt: typeof supplier.updatedAt === "string" ? supplier.updatedAt : new Date().toISOString(),
+        };
+        nextSuppliers.push(imported);
+        if (supplier.id) supplierIdMap.set(String(supplier.id), id);
+      });
       const nextBuyerNames = { ...buyerNames };
       if (data.compradoresCuit && typeof data.compradoresCuit === "object" && !Array.isArray(data.compradoresCuit)) {
         Object.entries(data.compradoresCuit).forEach(([cuit, name]) => {
@@ -948,6 +1172,17 @@ function App() {
           date: item.date,
           total: Number(item.total),
           cat: String(item.cat || FALLBACK),
+          ...(item.concept !== undefined ? { concept: String(item.concept || "") } : {}),
+          ...(item.supplierId ? { supplierId: supplierIdMap.get(String(item.supplierId)) || String(item.supplierId) } : {}),
+          ...(typeof item.isInvoiced === "boolean" ? { isInvoiced: item.isInvoiced } : {}),
+          ...(item.invoiceNumber ? { invoiceNumber: String(item.invoiceNumber) } : {}),
+          ...(item.taxAmount !== undefined && item.taxAmount !== null && Number.isFinite(Number(item.taxAmount))
+            ? { taxAmount: Number(item.taxAmount) }
+            : {}),
+          ...(PAYMENT_STATUSES.includes(item.paymentStatus) ? { paymentStatus: item.paymentStatus } : {}),
+          ...(PAYMENT_ACCOUNTS.includes(item.paymentAccount) ? { paymentAccount: item.paymentAccount } : {}),
+          ...(item.paidAt ? { paidAt: String(item.paidAt) } : {}),
+          ...(DELIVERY_STATUSES.includes(item.deliveryStatus) ? { deliveryStatus: item.deliveryStatus } : {}),
           ...(item.updatedAt ? { updatedAt: String(item.updatedAt) } : {}),
           ...(item.invoiceType ? { invoiceType: String(item.invoiceType) } : {}),
           ...(item.uploadedByName ? { uploadedByName: String(item.uploadedByName) } : {}),
@@ -993,6 +1228,7 @@ function App() {
       setBudgets(nextBudgets);
       setMerchantRules(nextRules);
       setBuyerNames(nextBuyerNames);
+      setSuppliers(nextSuppliers);
       say(`Copia importada: ${addedItems.length} gasto(s) nuevo(s).`);
     } catch {
       say("El archivo no es una copia válida.", true);
@@ -1008,6 +1244,31 @@ function App() {
     [items, selectedMonth],
   );
   const monthlyTotal = monthlyItems.reduce((sum, item) => sum + item.total, 0);
+  const paidByAccount = PAYMENT_ACCOUNTS.map(account => ({
+    account,
+    total: items
+      .filter(item =>
+        item.paymentStatus === "Pagado" &&
+        item.paymentAccount === account &&
+        (item.paidAt || item.date).slice(0, 7) === selectedMonth,
+      )
+      .reduce((sum, item) => sum + item.total, 0),
+  }));
+  const supplierDebtById = new Map();
+  items.filter(item => item.paymentStatus === "Pendiente").forEach(item => {
+    const key = item.supplierId || item.name;
+    const existing = supplierDebtById.get(key) || {
+      id: key,
+      name: suppliers.find(supplier => supplier.id === item.supplierId)?.name || item.name || "Proveedor sin identificar",
+      total: 0,
+      count: 0,
+    };
+    existing.total += item.total;
+    existing.count += 1;
+    supplierDebtById.set(key, existing);
+  });
+  const supplierDebts = [...supplierDebtById.values()].sort((left, right) => right.total - left.total);
+  const totalSupplierDebt = supplierDebts.reduce((sum, supplier) => sum + supplier.total, 0);
   const previousTotal = items
     .filter(item => item.date.slice(0, 7) === previousMonth(selectedMonth))
     .reduce((sum, item) => sum + item.total, 0);
@@ -1028,6 +1289,7 @@ function App() {
       )
       .sort((left, right) => right.date.localeCompare(left.date));
   }, [items, search, filterCategory, dateFrom, dateTo]);
+  const filterCategories = [...new Set([...categories, ...items.map(item => item.cat)])];
   const filteredTotal = filteredItems.reduce((sum, item) => sum + item.total, 0);
   const categoriesByTotal = {};
   monthlyItems.forEach(item => {
@@ -1416,30 +1678,87 @@ function App() {
               <div className="body">
                 <div className="grid">
                   <div className="full">
-                    <label htmlFor={`review-name-${card.id}`}>Comercio</label>
-                    <input
-                      id={`review-name-${card.id}`}
-                      value={card.name}
-                      placeholder="Comercio"
+                    <label htmlFor={`review-supplier-${card.id}`}>Proveedor</label>
+                    <select
+                      id={`review-supplier-${card.id}`}
+                      value={card.supplierId}
                       onChange={event => {
-                        const name = event.target.value;
-                        const rule = findRule(merchantRules, name);
+                        const supplierId = event.target.value;
+                        const supplier = suppliers.find(entry => entry.id === supplierId);
+                        const supplierName = supplier?.name ||
+                          (supplierId === NEW_SUPPLIER && card.supplierId === NEW_SUPPLIER ? card.supplierName : "");
+                        const supplierCuit = supplier?.cuit ||
+                          (supplierId === NEW_SUPPLIER && card.supplierId === NEW_SUPPLIER ? card.supplierCuit : "");
+                        const rule = findRule(merchantRules, supplierName);
                         updateReview(card.id, {
-                          name,
+                          supplierId,
+                          supplierName,
+                          supplierCuit,
+                          name: supplierName,
                           ...(rule && !card.catTouched ? { cat: rule.cat, initialCat: rule.cat } : {}),
                           duplicate: false,
                           warning: "",
                         });
                       }}
-                    />
+                    >
+                      <option value="">Seleccionar proveedor…</option>
+                      <option value={NEW_SUPPLIER}>＋ Crear proveedor nuevo</option>
+                      {suppliers.map(supplier => (
+                        <option key={supplier.id} value={supplier.id}>{supplier.name}</option>
+                      ))}
+                    </select>
+                    {card.supplierId === NEW_SUPPLIER && (
+                      <div className="grid review-supplier-fields">
+                        <div>
+                          <label htmlFor={`review-supplier-name-${card.id}`}>Nombre</label>
+                          <input
+                            id={`review-supplier-name-${card.id}`}
+                            value={card.supplierName}
+                            placeholder="Nombre del proveedor"
+                            onChange={event => {
+                              const supplierName = event.target.value;
+                              const rule = findRule(merchantRules, supplierName);
+                              updateReview(card.id, {
+                                supplierName,
+                                name: supplierName,
+                                ...(rule && !card.catTouched ? { cat: rule.cat, initialCat: rule.cat } : {}),
+                                warning: "",
+                              });
+                            }}
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor={`review-supplier-cuit-${card.id}`}>CUIT (opcional)</label>
+                          <input
+                            id={`review-supplier-cuit-${card.id}`}
+                            inputMode="numeric"
+                            value={card.supplierCuit}
+                            placeholder="30-12345678-9"
+                            onChange={event => updateReview(card.id, {
+                              supplierCuit: event.target.value,
+                              warning: "",
+                            })}
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
                   <div>
                     <label htmlFor={`review-date-${card.id}`}>Fecha</label>
                     <input id={`review-date-${card.id}`} type="date" value={card.date} onChange={event => updateReview(card.id, { date: event.target.value, duplicate: false, warning: "" })} />
                   </div>
                   <div>
-                    <label htmlFor={`review-total-${card.id}`}>Total</label>
+                    <label htmlFor={`review-total-${card.id}`}>Monto total</label>
                     <input id={`review-total-${card.id}`} type="number" step="0.01" min="0" inputMode="decimal" value={card.total} onChange={event => updateReview(card.id, { total: event.target.value, duplicate: false, warning: "" })} />
+                  </div>
+                  <div className="full">
+                    <label htmlFor={`review-concept-${card.id}`}>Concepto</label>
+                    <input
+                      id={`review-concept-${card.id}`}
+                      value={card.concept}
+                      placeholder="Descripción del gasto"
+                      onChange={event => updateReview(card.id, { concept: event.target.value })}
+                    />
                   </div>
                   <div className="full">
                     <label htmlFor={`review-cat-${card.id}`}>Categoría</label>
@@ -1450,6 +1769,83 @@ function App() {
                       label={`Categoría del gasto ${card.name}`}
                       onChange={value => updateReview(card.id, { cat: value, catTouched: true })}
                     />
+                  </div>
+                  <div className="full review-financial-fields">
+                    <fieldset className="review-fieldset">
+                      <legend>Estado de pago</legend>
+                      <div className="payment-choice-group">
+                        {PAYMENT_STATUSES.map(status => (
+                          <button
+                            type="button"
+                            key={status}
+                            aria-pressed={card.paymentStatus === status}
+                            className={card.paymentStatus === status ? "payment-choice selected" : "payment-choice"}
+                            onClick={() => updateReview(card.id, {
+                              paymentStatus: status,
+                              paymentAccount: status === "Pagado" ? card.paymentAccount : "",
+                              warning: "",
+                            })}
+                          >{status}</button>
+                        ))}
+                      </div>
+                    </fieldset>
+                    {card.paymentStatus === "Pagado" && (
+                      <div>
+                        <label htmlFor={`review-account-${card.id}`}>Cuenta de pago</label>
+                        <select
+                          id={`review-account-${card.id}`}
+                          value={card.paymentAccount}
+                          onChange={event => updateReview(card.id, { paymentAccount: event.target.value, warning: "" })}
+                        >
+                          <option value="">Seleccionar cuenta…</option>
+                          {PAYMENT_ACCOUNTS.map(account => <option key={account} value={account}>{account}</option>)}
+                        </select>
+                      </div>
+                    )}
+                    <fieldset className="review-fieldset">
+                      <legend>Facturado</legend>
+                      <div className="payment-choice-group">
+                        {[true, false].map(value => (
+                          <button
+                            type="button"
+                            key={String(value)}
+                            aria-pressed={card.isInvoiced === value}
+                            className={card.isInvoiced === value ? "payment-choice selected" : "payment-choice"}
+                            onClick={() => updateReview(card.id, { isInvoiced: value })}
+                          >{value ? "Sí" : "No"}</button>
+                        ))}
+                      </div>
+                    </fieldset>
+                    <div>
+                      <label htmlFor={`review-invoice-${card.id}`}>N° Factura / CAE</label>
+                      <input
+                        id={`review-invoice-${card.id}`}
+                        value={card.invoiceNumber}
+                        onChange={event => updateReview(card.id, { invoiceNumber: event.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor={`review-iva-${card.id}`}>IVA</label>
+                      <input
+                        id={`review-iva-${card.id}`}
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        inputMode="decimal"
+                        value={card.taxAmount}
+                        onChange={event => updateReview(card.id, { taxAmount: event.target.value, warning: "" })}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor={`review-delivery-${card.id}`}>Estado de entrega</label>
+                      <select
+                        id={`review-delivery-${card.id}`}
+                        value={card.deliveryStatus}
+                        onChange={event => updateReview(card.id, { deliveryStatus: event.target.value })}
+                      >
+                        {DELIVERY_STATUSES.map(status => <option key={status} value={status}>{status}</option>)}
+                      </select>
+                    </div>
                   </div>
                   {card.source !== "audio" && (
                     <div className="full buyer-review">
@@ -1498,7 +1894,7 @@ function App() {
                       ? <>Origen: <strong>Gasto por voz (sin comprobante)</strong></>
                       : card.source === "manual"
                         ? <>Origen: <strong>Carga manual</strong></>
-                      : <>Tipo de comprobante: <strong>{formatInvoiceType(card.invoiceType)}</strong></>}
+                      : <>Comprobante facturado: <strong>{card.isInvoiced ? "Sí" : "No"}</strong></>}
                   </div>
                 </div>
                 <div className="row" style={{ marginTop: 10 }}>
@@ -1527,6 +1923,47 @@ function App() {
                 {months.map(value => <option key={value} value={value}>{value}</option>)}
               </select>
             </label>
+          </section>
+
+          <section className="finance-overview" aria-label="Caja y deudas con proveedores">
+            <article className="finance-card">
+              <div className="finance-heading">
+                <div>
+                  <h3>Egresos pagados por cuenta</h3>
+                  <p>Movimientos de caja de {selectedMonth}</p>
+                </div>
+                <strong>{money(paidByAccount.reduce((sum, entry) => sum + entry.total, 0))}</strong>
+              </div>
+              <div className="finance-list">
+                {paidByAccount.map(entry => (
+                  <div className="finance-row" key={entry.account}>
+                    <span>{entry.account}</span>
+                    <strong>{money(entry.total)}</strong>
+                  </div>
+                ))}
+              </div>
+            </article>
+            <article className="finance-card">
+              <div className="finance-heading">
+                <div>
+                  <h3>Deuda con proveedores</h3>
+                  <p>Gastos registrados como pendientes</p>
+                </div>
+                <strong>{money(totalSupplierDebt)}</strong>
+              </div>
+              {supplierDebts.length ? (
+                <div className="finance-list">
+                  {supplierDebts.map(supplier => (
+                    <div className="finance-row" key={supplier.id}>
+                      <span>{supplier.name} · {supplier.count} pendiente(s)</span>
+                      <strong>{money(supplier.total)}</strong>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="finance-empty">No hay deudas pendientes registradas.</p>
+              )}
+            </article>
           </section>
 
           <div className="dashboard-grid">
@@ -1601,9 +2038,42 @@ function App() {
                 </div>
                 <button className="control-button" onClick={() => {
                   const quote = value => `"${String(value).replace(/"/g, '""')}"`;
-                  const csv = ["fecha,comercio,categoria,total", ...filteredItems.map(item =>
-                    [item.date, quote(item.name), quote(item.cat), item.total].join(","),
-                  )].join("\n");
+                  const headers = [
+                    "fecha",
+                    "proveedor",
+                    "cuit_proveedor",
+                    "concepto",
+                    "categoria",
+                    "monto_total",
+                    "es_facturado",
+                    "nro_factura_cae",
+                    "iva_monto",
+                    "estado_pago",
+                    "cuenta_pago",
+                    "fecha_pago",
+                    "estado_entrega",
+                    "drive_link",
+                  ];
+                  const rows = filteredItems.map(item => {
+                    const supplier = suppliers.find(entry => entry.id === item.supplierId);
+                    return [
+                      item.date,
+                      supplier?.name || item.name,
+                      supplier?.cuit || "",
+                      item.concept || "",
+                      item.cat,
+                      item.total,
+                      item.isInvoiced ? "Sí" : "No",
+                      item.invoiceNumber || "",
+                      item.taxAmount ?? "",
+                      item.paymentStatus || "",
+                      item.paymentAccount || "",
+                      item.paidAt || "",
+                      item.deliveryStatus || "",
+                      item.receiptWebViewLink || "",
+                    ].map(quote).join(",");
+                  });
+                  const csv = [headers.join(","), ...rows].join("\n");
                   download("gastos.csv", `\ufeff${csv}`, "text/csv;charset=utf-8");
                 }}>
                   <Icon name="download" size={17} /> Exportar CSV
@@ -1612,13 +2082,13 @@ function App() {
               <div className="movement-filters">
                 <label className="search-field">
                   <Icon name="search" size={18} />
-                  <input id="filter-name" placeholder="Buscar por comercio..." autoComplete="off" value={search} onChange={event => setSearch(event.target.value)} />
+                  <input id="filter-name" placeholder="Buscar por proveedor..." autoComplete="off" value={search} onChange={event => setSearch(event.target.value)} />
                 </label>
                 <label className="category-filter">
                   <Icon name="filter" size={17} />
                   <select id="filter-cat" aria-label="Filtrar por categoría" value={filterCategory} onChange={event => setFilterCategory(event.target.value)}>
                     <option value="*">Todas las categorías</option>
-                    {categories.map(category => <option key={category} value={category}>{category}</option>)}
+                    {filterCategories.map(category => <option key={category} value={category}>{category}</option>)}
                   </select>
                 </label>
                 <label className="date-filter">
@@ -1651,6 +2121,7 @@ function App() {
                       categories={categories}
                       palette={palette}
                       buyerNames={buyerNames}
+                      suppliers={suppliers}
                       onEdit={openEdit}
                       onDelete={deleteItem}
                     />
@@ -1899,8 +2370,13 @@ function App() {
           {editValues && (
             <div className="grid">
               <div className="full">
-                <label htmlFor="e-name">Comercio</label>
-                <input id="e-name" value={editValues.name} onChange={event => setEditValues(current => ({ ...current, name: event.target.value }))} />
+                <label htmlFor="e-name">Proveedor</label>
+                <input
+                  id="e-name"
+                  value={editValues.name}
+                  readOnly={Boolean(editing?.supplierId)}
+                  onChange={event => setEditValues(current => ({ ...current, name: event.target.value }))}
+                />
               </div>
               <div>
                 <label htmlFor="e-date">Fecha</label>
@@ -1911,6 +2387,10 @@ function App() {
                 <input id="e-total" type="number" step="0.01" min="0" inputMode="decimal" value={editValues.total} onChange={event => setEditValues(current => ({ ...current, total: event.target.value }))} />
               </div>
               <div className="full">
+                <label htmlFor="e-concept">Concepto</label>
+                <input id="e-concept" value={editValues.concept} onChange={event => setEditValues(current => ({ ...current, concept: event.target.value }))} />
+              </div>
+              <div className="full">
                 <label htmlFor="e-cat">Categoría</label>
                 <CategorySelect
                   id="e-cat"
@@ -1919,6 +2399,63 @@ function App() {
                   label="Categoría"
                   onChange={value => setEditValues(current => ({ ...current, cat: value }))}
                 />
+              </div>
+              <div>
+                <label htmlFor="e-payment-status">Estado de pago</label>
+                <select
+                  id="e-payment-status"
+                  value={editValues.paymentStatus}
+                  onChange={event => setEditValues(current => ({
+                    ...current,
+                    paymentStatus: event.target.value,
+                    paymentAccount: event.target.value === "Pagado" ? current.paymentAccount : "",
+                  }))}
+                >
+                  <option value="">Seleccionar…</option>
+                  {PAYMENT_STATUSES.map(status => <option key={status} value={status}>{status}</option>)}
+                </select>
+              </div>
+              {editValues.paymentStatus === "Pagado" && (
+                <div>
+                  <label htmlFor="e-payment-account">Cuenta de pago</label>
+                  <select
+                    id="e-payment-account"
+                    value={editValues.paymentAccount}
+                    onChange={event => setEditValues(current => ({ ...current, paymentAccount: event.target.value }))}
+                  >
+                    <option value="">Seleccionar cuenta…</option>
+                    {PAYMENT_ACCOUNTS.map(account => <option key={account} value={account}>{account}</option>)}
+                  </select>
+                </div>
+              )}
+              <div>
+                <label htmlFor="e-invoiced">Facturado</label>
+                <select
+                  id="e-invoiced"
+                  value={String(editValues.isInvoiced)}
+                  onChange={event => setEditValues(current => ({ ...current, isInvoiced: event.target.value === "true" }))}
+                >
+                  <option value="true">Sí</option>
+                  <option value="false">No</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="e-invoice-number">N° Factura / CAE</label>
+                <input id="e-invoice-number" value={editValues.invoiceNumber} onChange={event => setEditValues(current => ({ ...current, invoiceNumber: event.target.value }))} />
+              </div>
+              <div>
+                <label htmlFor="e-iva">IVA</label>
+                <input id="e-iva" type="number" step="0.01" min="0" value={editValues.taxAmount} onChange={event => setEditValues(current => ({ ...current, taxAmount: event.target.value }))} />
+              </div>
+              <div>
+                <label htmlFor="e-delivery">Estado de entrega</label>
+                <select
+                  id="e-delivery"
+                  value={editValues.deliveryStatus}
+                  onChange={event => setEditValues(current => ({ ...current, deliveryStatus: event.target.value }))}
+                >
+                  {DELIVERY_STATUSES.map(status => <option key={status} value={status}>{status}</option>)}
+                </select>
               </div>
               <div className="full">
                 <label htmlFor="e-buyer-cuit">CUIT del comprador</label>
