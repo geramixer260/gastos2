@@ -287,7 +287,7 @@ label { color: #514762; font-size: .82rem; font-weight: 700; }
 .month-picker > span { color: var(--mut); font-size: .72rem; }
 .month-picker select { min-height: 44px; padding: 8px 12px; font-size: .9rem; font-weight: 700; }
 
-.dashboard-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); align-items: start; gap: 18px; }
+.dashboard-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); grid-template-areas: "movements category" "movements aside"; align-items: start; gap: 18px; }
 .finance-overview { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 0 0 18px; }
 .finance-card { min-width: 0; padding: 18px; border: 1px solid #e8e3f0; border-radius: 18px; background: #fff; box-shadow: 0 5px 18px rgba(36, 52, 98, .05); }
 .finance-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
@@ -299,18 +299,19 @@ label { color: #514762; font-size: .82rem; font-weight: 700; }
 .finance-row span { overflow: hidden; color: var(--mut); text-overflow: ellipsis; white-space: nowrap; }
 .finance-row strong { flex: none; font-size: .78rem; }
 .finance-empty { margin: 16px 0 0; color: var(--mut); font-size: .8rem; }
-.hero-card { position: relative; display: flex; min-height: 236px; flex-direction: column; justify-content: space-between; overflow: hidden; padding: 24px; border-radius: 23px; color: #fff; background: linear-gradient(125deg, #4828b0 0%, #5e38d5 56%, #7149e9 100%); box-shadow: 0 8px 24px rgba(86, 48, 187, .16); }
+.hero-card { position: relative; display: flex; min-height: 190px; align-items: center; justify-content: space-between; gap: 24px; overflow: hidden; padding: 26px 34px; border-radius: 23px; color: #fff; background: linear-gradient(115deg, #4828b0 0%, #5e38d5 58%, #7149e9 100%); box-shadow: 0 8px 24px rgba(86, 48, 187, .16); }
 .hero-copy, .hero-comparison { position: relative; z-index: 1; }
+.hero-copy { min-width: 0; flex: 1; }
 .hero-label { display: flex; align-items: center; gap: 9px; margin: 0; color: #f0eaff; font-size: .9rem; font-weight: 700; }
 .hero-label-icon { display: grid; width: 32px; height: 32px; place-items: center; border-radius: 10px; background: rgba(255,255,255,.15); font-size: 1.25rem; }
 .hero-total { margin: 16px 0 0; font: 800 clamp(2rem, 6vw, 3.5rem)/1 "Manrope", sans-serif; letter-spacing: -.065em; overflow-wrap: anywhere; }
 .hero-total span { font: 700 .88rem/1 "DM Sans", sans-serif; letter-spacing: 0; color: #f0eaff; }
-.hero-comparison { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin-top: 20px; color: #f4edff; font-size: .84rem; font-weight: 600; }
+.hero-comparison { display: flex; flex-direction: column; flex: none; align-items: flex-start; gap: 7px; margin: 0 18% 0 0; color: #f4edff; font-size: .84rem; font-weight: 600; }
 .comparison-pill { display: inline-flex; align-items: center; gap: 5px; padding: 6px 10px; border-radius: 9px; background: #fff; font-weight: 800; }
 .comparison-pill.increase { color: #75420a; background: #fff0d4; }
 .comparison-pill.decrease { color: #145849; background: #d8faeb; }
 .comparison-pill.neutral { color: #514762; background: #f0eaff; }
-.hero-decoration { position: absolute; top: 50%; right: 2%; width: 42%; height: 100%; transform: translateY(-50%); opacity: .52; }
+.hero-decoration { position: absolute; top: 50%; right: 2%; width: 32%; height: 100%; transform: translateY(-50%); opacity: .36; }
 .hero-orbit { position: absolute; top: 10%; right: -4%; width: 92%; aspect-ratio: 1; border: 1px solid rgba(215, 203, 255, .4); border-radius: 50%; }
 .hero-orbit::before, .hero-orbit::after { position: absolute; inset: 9%; border: 1px dashed rgba(215, 203, 255, .45); border-radius: 50%; content: ""; }
 .hero-orbit::after { inset: 20%; }
@@ -340,7 +341,8 @@ label { color: #514762; font-size: .82rem; font-weight: 700; }
 .empty-dashboard { display: grid; min-height: 145px; align-content: center; justify-items: center; gap: 8px; color: var(--mut); font-size: .86rem; text-align: center; }
 .empty-dashboard.compact { min-height: 80px; }
 
-.movements-card { min-height: 380px; }
+.category-card { grid-area: category; }
+.movements-card { grid-area: movements; min-height: 380px; }
 .movements-heading { margin-bottom: 13px; }
 .movements-heading h3 { font-size: 1.3rem; }
 .control-button { display: inline-flex; min-height: 42px; align-items: center; justify-content: center; gap: 8px; padding: 8px 12px; border: 1px solid #e8e4ef; border-radius: 12px; background: #fff; color: #3f3653; font-size: .82rem; font-weight: 700; }
@@ -400,7 +402,7 @@ label { color: #514762; font-size: .82rem; font-weight: 700; }
 .icon-button.small { width: 34px; height: 34px; font-size: 1rem; background: transparent; color: #655b76; }
 .icon-button.small:hover { background: #f3edff; }
 .icon-button.danger { color: var(--bad); }
-.dashboard-aside { display: grid; align-content: start; gap: 18px; }
+.dashboard-aside { display: grid; grid-area: aside; align-content: start; gap: 18px; }
 .budget-list { display: grid; gap: 17px; }
 .budget-item { display: grid; gap: 7px; }
 .budget-label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: .78rem; }
@@ -717,7 +719,11 @@ dialog::backdrop { background: rgba(36, 23, 59, .45); }
   .app-shell { padding-right: 18px; padding-left: 18px; }
   .public-feature-grid { grid-template-columns: 1fr; }
   .public-feature-card { min-height: 0; }
-  .dashboard-grid { grid-template-columns: minmax(0, 1fr); }
+  .dashboard-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: none; }
+  .category-card, .movements-card, .dashboard-aside { grid-area: auto; }
+  .hero-card { min-height: 236px; align-items: flex-start; flex-direction: column; justify-content: space-between; padding: 24px; }
+  .hero-comparison { flex-direction: row; align-items: center; gap: 9px; margin: 20px 0 0; }
+  .hero-decoration { width: 42%; opacity: .38; }
   .dashboard-aside { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .movement-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .search-field { grid-column: 1 / -1; }

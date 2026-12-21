@@ -2200,6 +2200,28 @@ function App() {
             </label>
           </section>
 
+          <section className="hero-card">
+            <div className="hero-decoration" aria-hidden="true">
+              <span className="hero-orbit" />
+              <span className="hero-receipt">
+                <i /><i /><i /><b />
+              </span>
+            </div>
+            <div className="hero-copy">
+              <p className="hero-label">
+                <span className="hero-label-icon" aria-hidden="true">⌑</span>
+                Total del mes
+              </p>
+              <p className="hero-total">{money(monthlyTotal)} <span>ARS</span></p>
+            </div>
+            <div className="hero-comparison">
+              <span className={`comparison-pill ${difference > 0 ? "increase" : difference < 0 ? "decrease" : "neutral"}`}>
+                {difference > 0 ? "↗" : difference < 0 ? "↘" : "→"} {comparison}
+              </span>
+              <span>vs. mes anterior</span>
+            </div>
+          </section>
+
           <section className="finance-overview" aria-label="Caja y deudas con proveedores">
             <article className="finance-card">
               <div className="finance-heading">
@@ -2242,28 +2264,6 @@ function App() {
           </section>
 
           <div className="dashboard-grid">
-            <section className="hero-card">
-              <div className="hero-decoration" aria-hidden="true">
-                <span className="hero-orbit" />
-                <span className="hero-receipt">
-                  <i /><i /><i /><b />
-                </span>
-              </div>
-              <div className="hero-copy">
-                <p className="hero-label">
-                  <span className="hero-label-icon" aria-hidden="true">⌑</span>
-                  Total del mes
-                </p>
-                <p className="hero-total">{money(monthlyTotal)} <span>ARS</span></p>
-              </div>
-              <div className="hero-comparison">
-                <span className={`comparison-pill ${difference > 0 ? "increase" : difference < 0 ? "decrease" : "neutral"}`}>
-                  {difference > 0 ? "↗" : difference < 0 ? "↘" : "→"} {comparison}
-                </span>
-                <span>vs. mes anterior</span>
-              </div>
-            </section>
-
             <section className="dashboard-card category-card">
               <div className="section-heading">
                 <div className="section-heading-title">
