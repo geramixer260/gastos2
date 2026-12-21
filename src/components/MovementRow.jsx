@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   cuitDigits,
   dateTime,
+  FALLBACK,
   formatCuit,
   formatInvoiceType,
   money,
@@ -34,7 +35,8 @@ export default function MovementRow({
 }) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const dialogRef = useRef(null);
-  const categoryIndex = Math.max(0, categories.indexOf(item.cat));
+  const category = item.cat || FALLBACK;
+  const categoryIndex = Math.max(0, categories.indexOf(category));
   const color = palette[categoryIndex % palette.length];
   const sourceLabel = item.source === "audio"
     ? "Audio sin comprobante"
@@ -63,14 +65,14 @@ export default function MovementRow({
           onClick={() => setDetailsOpen(true)}
         >
           <span className="movement-category" style={{ color, background: `${color}1c` }}>
-            <Icon name={iconForCategory(item.cat)} size={19} />
+            <Icon name={iconForCategory(category)} size={19} />
           </span>
           <span className="movement-description">
             <strong>{item.name}</strong>
-            <span>{item.concept ? `${item.concept} · ` : ""}{item.cat} · {shortDate(item.date)}</span>
+            <span>{item.concept ? `${item.concept} · ` : ""}{category} · {shortDate(item.date)}</span>
           </span>
           <span className="movement-amount">{money(item.total)}</span>
-          <span className="movement-chevron" aria-hidden="true">⌕</span>
+          <span className="movement-chevron" aria-hidden="true">›</span>
         </button>
         <div className="movement-actions">
           <button
@@ -102,7 +104,7 @@ export default function MovementRow({
         <div className="movement-dialog-heading">
           <div className="movement-dialog-title">
             <span className="movement-category" style={{ color, background: `${color}1c` }}>
-              <Icon name={iconForCategory(item.cat)} size={19} />
+              <Icon name={iconForCategory(category)} size={19} />
             </span>
             <div>
               <h2 id={`movement-dialog-title-${item.id}`}>{item.name || "Sin nombre"}</h2>
@@ -118,7 +120,7 @@ export default function MovementRow({
         </div>
         <div className="movement-dialog-grid">
           <Detail label="Proveedor" value={item.name || "Sin nombre"} />
-          <Detail label="Categoría" value={item.cat} />
+          <Detail label="Categoría" value={category} />
           <Detail label="CUIT proveedor" value={supplier?.cuit || "No registrado"} />
           <Detail label="Total" value={money(item.total)} />
           <Detail label="Concepto" value={item.concept || "No especificado"} />

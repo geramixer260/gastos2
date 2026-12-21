@@ -468,6 +468,11 @@ function App() {
     setMessage({ text, error });
   }
 
+  function navigateToTab(tab) {
+    setActiveTab(tab);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   async function signOut() {
     try {
       const response = await fetch("/api/auth?mode=logout", { method: "POST" });
@@ -1494,17 +1499,23 @@ function App() {
     return items
       .filter(item =>
         (!query || normalize(item.name).includes(query)) &&
-        (filterCategory === "*" || item.cat === filterCategory) &&
+        (filterCategory === "*" || (item.cat || FALLBACK) === filterCategory) &&
         (!dateFrom || item.date >= dateFrom) &&
         (!dateTo || item.date <= dateTo),
       )
       .sort((left, right) => right.date.localeCompare(left.date));
   }, [items, search, filterCategory, dateFrom, dateTo]);
-  const filterCategories = [...new Set([...categories, ...items.map(item => item.cat)])];
+  const filterCategories = [...new Set([
+    ...categories,
+    ...items
+      .map(item => item.cat)
+      .filter(category => typeof category === "string" && category.trim()),
+  ])];
   const filteredTotal = filteredItems.reduce((sum, item) => sum + item.total, 0);
   const categoriesByTotal = {};
   monthlyItems.forEach(item => {
-    categoriesByTotal[item.cat] = (categoriesByTotal[item.cat] || 0) + item.total;
+    const category = item.cat || FALLBACK;
+    categoriesByTotal[category] = (categoriesByTotal[category] || 0) + item.total;
   });
   Object.keys(budgets).forEach(category => {
     if (Number(budgets[category]) > 0 && !Object.hasOwn(categoriesByTotal, category)) categoriesByTotal[category] = 0;
@@ -1619,7 +1630,7 @@ function App() {
               key={tab}
               className={selected ? "section-nav-button active" : "section-nav-button"}
               aria-current={selected ? "page" : undefined}
-              onClick={() => setActiveTab(tab)}
+              onClick={() => navigateToTab(tab)}
             >{label}</button>
           );
         })}
@@ -2174,7 +2185,7 @@ function App() {
       )}
 
       {activeTab === "history" && (
-        <>
+        <div className="expense-home">
           <section className="dashboard-intro">
             <div>
               <p className="eyebrow"><span className="status-dot" /> RESUMEN PERSONAL</p>
@@ -2355,11 +2366,11 @@ function App() {
                     {filterCategories.map(category => <option key={category} value={category}>{category}</option>)}
                   </select>
                 </label>
-                <label className="date-filter">
+                <label className="date-filter date-from">
                   <span><Icon name="calendar" size={13} /> Desde</span>
                   <input id="filter-from" aria-label="Desde" type="date" value={dateFrom} onChange={event => setDateFrom(event.target.value)} />
                 </label>
-                <label className="date-filter">
+                <label className="date-filter date-to">
                   <span><Icon name="calendar" size={13} /> Hasta</span>
                   <input id="filter-to" aria-label="Hasta" type="date" value={dateTo} onChange={event => setDateTo(event.target.value)} />
                 </label>
@@ -2468,7 +2479,7 @@ function App() {
               </section>
             </aside>
           </div>
-        </>
+        </div>
       )}
 
       <dialog
@@ -2547,7 +2558,7 @@ function App() {
           className={activeTab === "history" ? "nav-button active" : "nav-button"}
           aria-label="Gastos"
           aria-current={activeTab === "history" ? "page" : undefined}
-          onClick={() => setActiveTab("history")}
+          onClick={() => navigateToTab("history")}
         >
           <span className="nav-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24"><path d="M7 4h10a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm2 4h6M9 12h6m-6 4h4" /></svg>

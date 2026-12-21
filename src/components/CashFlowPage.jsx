@@ -259,16 +259,16 @@ export default function CashFlowPage({ movements, clients, suppliers, onSaveInco
             <tbody>
               {filteredMovements.map(movement => (
                 <tr key={movement.id}>
-                  <td>{movement.date}</td>
-                  <td><span className={`cash-type-badge ${movement.type === "Ingreso" ? "in" : "out"}`}>{movement.type}</span></td>
-                  <td>
+                  <td data-label="Fecha">{movement.date}</td>
+                  <td data-label="Tipo"><span className={`cash-type-badge ${movement.type === "Ingreso" ? "in" : "out"}`}>{movement.type}</span></td>
+                  <td data-label="Concepto">
                     <strong>{movement.concept}</strong>
                     <small>{movement.category}</small>
                   </td>
-                  <td>{counterparty(movement)}</td>
-                  <td>{movement.account}</td>
-                  <td className="numeric">{money(movement.amount)}</td>
-                  <td>
+                  <td data-label="Cliente / Proveedor">{counterparty(movement)}</td>
+                  <td data-label="Cuenta">{movement.account}</td>
+                  <td data-label="Monto" className="numeric">{money(movement.amount)}</td>
+                  <td data-label="Comprobante">
                     {movement.receiptDriveUrl
                       ? <a href={movement.receiptDriveUrl} target="_blank" rel="noreferrer">Abrir en Drive</a>
                       : "—"}
@@ -276,7 +276,7 @@ export default function CashFlowPage({ movements, clients, suppliers, onSaveInco
                 </tr>
               ))}
               {!filteredMovements.length && (
-                <tr>
+                <tr className="cash-empty-row">
                   <td colSpan="7" className="cash-empty-cell">No hay movimientos para los filtros seleccionados.</td>
                 </tr>
               )}
