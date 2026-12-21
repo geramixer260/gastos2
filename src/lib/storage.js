@@ -38,6 +38,9 @@ export const STORAGE = {
   rules: "gastos-tickets-merchant-rules",
   buyerNames: "gastos-tickets-buyer-cuits",
   suppliers: "gastos-tickets-suppliers",
+  clients: "gastos-tickets-clients",
+  cashMovements: "gastos-tickets-cash-movements",
+  deletedCashMovementIds: "gastos-tickets-deleted-cash-movements",
   deletedItemIds: "gastos-tickets-deleted-items",
 };
 
@@ -108,6 +111,43 @@ export function initialSuppliers() {
     : [];
 }
 
+export function initialClients() {
+  const stored = readStored(STORAGE.clients, []);
+  return Array.isArray(stored)
+    ? stored.filter(client =>
+        client &&
+        typeof client.id === "string" &&
+        typeof client.name === "string" &&
+        client.name.trim(),
+      )
+      .map(client => ({
+        ...client,
+        name: client.name.trim(),
+        cuit: typeof client.cuit === "string" ? client.cuit : "",
+      }))
+    : [];
+}
+
+export function initialCashMovements() {
+  const stored = readStored(STORAGE.cashMovements, []);
+  return Array.isArray(stored)
+    ? stored.filter(movement =>
+        movement &&
+        typeof movement.id === "string" &&
+        typeof movement.date === "string" &&
+        ["Ingreso", "Egreso"].includes(movement.type) &&
+        Number(movement.amount) > 0,
+      )
+    : [];
+}
+
+export function initialDeletedCashMovementIds() {
+  const stored = readStored(STORAGE.deletedCashMovementIds, []);
+  return Array.isArray(stored)
+    ? [...new Set(stored.filter(id => typeof id === "string"))]
+    : [];
+}
+
 export function initialDeletedItemIds() {
   const stored = readStored(STORAGE.deletedItemIds, []);
   return Array.isArray(stored)
@@ -120,7 +160,12 @@ export function mergeSharedSnapshots(local = {}, remote = {}) {
     ...(Array.isArray(local.deletedItemIds) ? local.deletedItemIds : []),
     ...(Array.isArray(remote.deletedItemIds) ? remote.deletedItemIds : []),
   ].filter(id => typeof id === "string"))];
+  const deletedCashMovementIds = [...new Set([
+    ...(Array.isArray(local.deletedCashMovementIds) ? local.deletedCashMovementIds : []),
+    ...(Array.isArray(remote.deletedCashMovementIds) ? remote.deletedCashMovementIds : []),
+  ].filter(id => typeof id === "string"))];
   const deleted = new Set(deletedItemIds);
+  const deletedCashMovements = new Set(deletedCashMovementIds);
   const itemsById = new Map();
 
   [...(Array.isArray(local.items) ? local.items : []), ...(Array.isArray(remote.items) ? remote.items : [])]
@@ -160,12 +205,46 @@ export function mergeSharedSnapshots(local = {}, remote = {}) {
       supplier.name.trim(),
     )
     .forEach(supplier => suppliersById.set(supplier.id, supplier));
+  const clientsById = new Map();
+  [
+    ...(Array.isArray(local.clients) ? local.clients : []),
+    ...(Array.isArray(remote.clients) ? remote.clients : []),
+  ]
+    .filter(client =>
+      client &&
+      typeof client.id === "string" &&
+      typeof client.name === "string" &&
+      client.name.trim(),
+    )
+    .forEach(client => {
+      const current = clientsById.get(client.id);
+      const currentTime = Date.parse(current?.updatedAt || "") || 0;
+      const clientTime = Date.parse(client.updatedAt || "") || 0;
+      if (!current || clientTime >= currentTime) clientsById.set(client.id, client);
+    });
+  const cashMovementsById = new Map();
+  [
+    ...(Array.isArray(local.cashMovements) ? local.cashMovements : []),
+    ...(Array.isArray(remote.cashMovements) ? remote.cashMovements : []),
+  ]
+    .filter(movement =>
+      movement &&
+      typeof movement.id === "string" &&
+      !deletedCashMovements.has(movement.id),
+    )
+    .forEach(movement => {
+      const current = cashMovementsById.get(movement.id);
+      const currentTime = Date.parse(current?.updatedAt || "") || 0;
+      const movementTime = Date.parse(movement.updatedAt || "") || 0;
+      if (!current || movementTime >= currentTime) cashMovementsById.set(movement.id, movement);
+    });
 
   return {
     items: [...itemsById.values()].sort((a, b) =>
       String(a.date || "").localeCompare(String(b.date || ""))
     ),
     deletedItemIds,
+    deletedCashMovementIds,
     categories: [...new Set([
       ...(Array.isArray(remote.categories)
         ? remote.categories
@@ -176,5 +255,9 @@ export function mergeSharedSnapshots(local = {}, remote = {}) {
     merchantRules: [...rulesByName.values()],
     buyerNames: { ...localBuyerNames, ...remoteBuyerNames },
     suppliers: [...suppliersById.values()],
+    clients: [...clientsById.values()],
+    cashMovements: [...cashMovementsById.values()].sort((a, b) =>
+      String(b.date || "").localeCompare(String(a.date || ""))
+    ),
   };
 }

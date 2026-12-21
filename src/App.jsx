@@ -1,8 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import CategorySelect from "./components/CategorySelect";
+import CashFlowPage from "./components/CashFlowPage";
+import ClientPage from "./components/ClientPage";
 import Icon from "./components/Icon";
 import MovementRow from "./components/MovementRow";
+import SuppliersPage from "./components/SuppliersPage";
 import { readFileAsBase64, shrinkImage } from "./lib/files";
+import {
+  CASH_ACCOUNTS,
+  INCOME_ACCOUNTS,
+  INCOME_CATEGORIES,
+  reconcileExpenseMovements,
+  upsertExpenseMovement,
+} from "./lib/cash";
 import {
   cuitDigits,
   FALLBACK,
@@ -18,7 +28,10 @@ import {
 import {
   initialBuyerNames,
   initialBudgets,
+  initialCashMovements,
   initialCategories,
+  initialClients,
+  initialDeletedCashMovementIds,
   initialDeletedItemIds,
   initialRules,
   initialSuppliers,
@@ -32,7 +45,7 @@ import {
   writeStored,
 } from "./lib/storage";
 
-const PAYMENT_ACCOUNTS = ["Efectivo", "Banco", "Mercado Pago", "Tarjeta", "Cheque"];
+const PAYMENT_ACCOUNTS = CASH_ACCOUNTS;
 const PAYMENT_STATUSES = ["Pagado", "Pendiente"];
 const DELIVERY_STATUSES = ["Entregado", "Pendiente"];
 const NEW_SUPPLIER = "__new__";
@@ -140,6 +153,9 @@ function App() {
   const [merchantRules, setMerchantRules] = useState(initialRules);
   const [buyerNames, setBuyerNames] = useState(initialBuyerNames);
   const [suppliers, setSuppliers] = useState(initialSuppliers);
+  const [clients, setClients] = useState(initialClients);
+  const [cashMovements, setCashMovements] = useState(initialCashMovements);
+  const [deletedCashMovementIds, setDeletedCashMovementIds] = useState(initialDeletedCashMovementIds);
   const [deletedItemIds, setDeletedItemIds] = useState(initialDeletedItemIds);
   const [authEmail, setAuthEmail] = useState("");
   const [authName, setAuthName] = useState("");
@@ -182,6 +198,9 @@ function App() {
   const [activeTab, setActiveTab] = useState("history");
   const [editing, setEditing] = useState(null);
   const [editValues, setEditValues] = useState(null);
+  const [payingExpense, setPayingExpense] = useState(null);
+  const [payingAccount, setPayingAccount] = useState("");
+  const paymentDialogRef = useRef(null);
   const directCameraInput = useRef(null);
   const scannerGalleryInput = useRef(null);
   const audioRecorder = useRef(null);
@@ -204,12 +223,45 @@ function App() {
     merchantRules,
     buyerNames,
     suppliers,
-  }), [items, deletedItemIds, categories, budgets, merchantRules, buyerNames, suppliers]);
+    clients,
+    cashMovements,
+    deletedCashMovementIds,
+  }), [
+    items,
+    deletedItemIds,
+    categories,
+    budgets,
+    merchantRules,
+    buyerNames,
+    suppliers,
+    clients,
+    cashMovements,
+    deletedCashMovementIds,
+  ]);
   const sharedSnapshotRef = useRef(sharedSnapshot);
   sharedSnapshotRef.current = sharedSnapshot;
 
   function applySharedSnapshot(remoteSnapshot) {
     const merged = mergeSharedSnapshots(sharedSnapshotRef.current, remoteSnapshot || {});
+    const expensesById = new Map(merged.items.map(item => [item.id, item]));
+    const staleExpenseMovements = merged.cashMovements.filter(movement =>
+      movement.expenseId &&
+      expensesById.has(movement.expenseId) &&
+      expensesById.get(movement.expenseId).paymentStatus !== "Pagado",
+    );
+    const deletedMovementIds = [...new Set([
+      ...merged.deletedCashMovementIds,
+      ...staleExpenseMovements.map(movement => movement.id),
+    ])];
+    const deletedMovements = new Set(deletedMovementIds);
+    const movementsToReconcile = merged.cashMovements.filter(movement =>
+      !deletedMovements.has(movement.id),
+    );
+    const reconciledCashMovements = reconcileExpenseMovements(
+      merged.items,
+      movementsToReconcile,
+      deletedMovementIds,
+    );
     setItems(current => JSON.stringify(current) === JSON.stringify(merged.items) ? current : merged.items);
     setDeletedItemIds(current => JSON.stringify(current) === JSON.stringify(merged.deletedItemIds) ? current : merged.deletedItemIds);
     setCategories(current => JSON.stringify(current) === JSON.stringify(merged.categories) ? current : merged.categories);
@@ -217,6 +269,12 @@ function App() {
     setMerchantRules(current => JSON.stringify(current) === JSON.stringify(merged.merchantRules) ? current : merged.merchantRules);
     setBuyerNames(current => JSON.stringify(current) === JSON.stringify(merged.buyerNames) ? current : merged.buyerNames);
     setSuppliers(current => JSON.stringify(current) === JSON.stringify(merged.suppliers) ? current : merged.suppliers);
+    setClients(current => JSON.stringify(current) === JSON.stringify(merged.clients) ? current : merged.clients);
+    setCashMovements(current => JSON.stringify(current) === JSON.stringify(reconciledCashMovements) ? current : reconciledCashMovements);
+    setDeletedCashMovementIds(current => JSON.stringify(current) === JSON.stringify(deletedMovementIds)
+      ? current
+      : deletedMovementIds,
+    );
   }
 
   async function callDrive(payload) {
@@ -255,6 +313,15 @@ function App() {
     if (!writeStored(STORAGE.suppliers, suppliers)) setMessage({ text: "No se pudieron guardar los proveedores en este navegador.", error: true });
   }, [suppliers]);
   useEffect(() => {
+    if (!writeStored(STORAGE.clients, clients)) setMessage({ text: "No se pudieron guardar los clientes en este navegador.", error: true });
+  }, [clients]);
+  useEffect(() => {
+    if (!writeStored(STORAGE.cashMovements, cashMovements)) setMessage({ text: "No se pudieron guardar los movimientos de caja en este navegador.", error: true });
+  }, [cashMovements]);
+  useEffect(() => {
+    if (!writeStored(STORAGE.deletedCashMovementIds, deletedCashMovementIds)) setMessage({ text: "No se pudieron guardar las eliminaciones del libro de caja.", error: true });
+  }, [deletedCashMovementIds]);
+  useEffect(() => {
     if (!writeStored(STORAGE.deletedItemIds, deletedItemIds)) setMessage({ text: "No se pudieron guardar los cambios pendientes de sincronización.", error: true });
   }, [deletedItemIds]);
   useEffect(() => {
@@ -271,6 +338,13 @@ function App() {
       dialogRef.current.close();
     }
   }, [editing]);
+  useEffect(() => {
+    if (payingExpense) {
+      if (!paymentDialogRef.current.open) paymentDialogRef.current.showModal();
+    } else if (paymentDialogRef.current?.open) {
+      paymentDialogRef.current.close();
+    }
+  }, [payingExpense]);
   useEffect(() => {
     if (scannerOpen) {
       if (!scannerDialogRef.current.open) scannerDialogRef.current.showModal();
@@ -728,6 +802,7 @@ function App() {
     setSaving(true);
     const nextItems = [...items];
     const nextSuppliers = [...suppliers];
+    let nextCashMovements = [...cashMovements];
     const savedIds = [];
     const learnedRules = [];
     const learnedBuyerNames = {};
@@ -841,7 +916,7 @@ function App() {
           supplier.cuit = formatCuit(supplierCuit);
           supplier.updatedAt = new Date().toISOString();
         }
-        nextItems.push({
+        const expense = {
           id,
           name,
           date: card.date,
@@ -867,7 +942,16 @@ function App() {
           } : {}),
           ...(buyerKey ? { buyerCuit: formatCuit(buyerKey), buyerName } : {}),
           ...(card.source === "audio" || card.source === "manual" ? { source: card.source } : {}),
-        });
+        };
+        nextItems.push(expense);
+        if (expense.paymentStatus === "Pagado") {
+          nextCashMovements = upsertExpenseMovement(
+            nextCashMovements,
+            expense,
+            expense.updatedAt,
+            deletedCashMovementIds,
+          );
+        }
         if (buyerKey) learnedBuyerNames[buyerKey] = buyerName;
         if (card.catTouched && card.cat !== card.initialCat) learnedRules.push({ name, cat: card.cat });
         savedIds.push(card.id);
@@ -877,6 +961,7 @@ function App() {
       if (savedIds.length) {
         setItems(nextItems);
         setSuppliers(nextSuppliers);
+        setCashMovements(nextCashMovements);
         reviews.filter(card => savedIds.includes(card.id) && card.url).forEach(card => URL.revokeObjectURL(card.url));
         setReviews(current => current.filter(card => !savedIds.includes(card.id)));
         setMonth(latestMonth);
@@ -907,9 +992,66 @@ function App() {
   }
 
   function deleteItem(id) {
-    if (!window.confirm("¿Borrar este gasto?")) return;
+    const relatedMovements = cashMovements.filter(movement => movement.expenseId === id);
+    if (!window.confirm(relatedMovements.length
+      ? "¿Borrar este gasto y su egreso asociado del flujo de caja?"
+      : "¿Borrar este gasto?",
+    )) return;
     setItems(current => current.filter(item => item.id !== id));
     setDeletedItemIds(current => current.includes(id) ? current : [...current, id]);
+    if (relatedMovements.length) {
+      const movementIds = new Set(relatedMovements.map(movement => movement.id));
+      setCashMovements(current => current.filter(movement => !movementIds.has(movement.id)));
+      setDeletedCashMovementIds(current => [...new Set([...current, ...movementIds])]);
+    }
+  }
+
+  function requestExpensePayment(expense) {
+    setPayingExpense(expense);
+    setPayingAccount("");
+  }
+
+  function markExpenseAsPaid(event) {
+    event.preventDefault();
+    if (!payingExpense || !PAYMENT_ACCOUNTS.includes(payingAccount)) {
+      say("Seleccioná la cuenta desde la que se realizó el pago.", true);
+      return;
+    }
+    const updatedAt = new Date().toISOString();
+    const matchedSupplier = suppliers.find(supplier =>
+      payingExpense.supplierId
+        ? supplier.id === payingExpense.supplierId
+        : normalize(supplier.name) === normalize(payingExpense.name),
+    );
+    const paidExpense = {
+      ...payingExpense,
+      supplierId: payingExpense.supplierId || matchedSupplier?.id || null,
+      paymentStatus: "Pagado",
+      paymentAccount: payingAccount,
+      paidAt: today(),
+      updatedAt,
+    };
+    setItems(current => current.map(item => item.id === paidExpense.id ? paidExpense : item));
+    setCashMovements(current => upsertExpenseMovement(current, paidExpense, updatedAt, deletedCashMovementIds));
+    setPayingExpense(null);
+    setPayingAccount("");
+    say(`Gasto pagado. Se registró el egreso en ${payingAccount}.`);
+  }
+
+  function saveClientRecord(client) {
+    const updatedClient = { ...client, updatedAt: new Date().toISOString() };
+    setClients(current => {
+      const exists = current.some(entry => entry.id === updatedClient.id);
+      return exists
+        ? current.map(entry => entry.id === updatedClient.id ? updatedClient : entry)
+        : [...current, updatedClient];
+    });
+    say(`Cliente ${client.name} guardado.`);
+  }
+
+  function saveCashIncome(movement) {
+    setCashMovements(current => [...current, movement]);
+    say(`Ingreso de ${money(movement.amount)} registrado en ${movement.account}.`);
   }
 
   function openEdit(item) {
@@ -971,27 +1113,35 @@ function App() {
       say("Ingresá el nombre asociado a este CUIT antes de guardar.", true);
       return;
     }
-    setItems(current => current.map(item => item.id === editing.id
-      ? {
-          ...item,
-          name,
-          date: editValues.date,
-          total,
-          cat: editValues.cat,
-          concept: String(editValues.concept || "").trim(),
-          isInvoiced: Boolean(editValues.isInvoiced),
-          invoiceNumber: String(editValues.invoiceNumber || "").trim(),
-          taxAmount,
-          paymentStatus: editValues.paymentStatus,
-          paymentAccount: editValues.paymentStatus === "Pagado" ? editValues.paymentAccount : "",
-          paidAt: editValues.paymentStatus === "Pagado"
-            ? editing.paymentStatus === "Pagado" ? editing.paidAt || editing.date : today()
-            : "",
-          deliveryStatus: DELIVERY_STATUSES.includes(editValues.deliveryStatus) ? editValues.deliveryStatus : "Entregado",
-          updatedAt: new Date().toISOString(),
-          ...(buyerKey ? { buyerCuit: formatCuit(buyerKey), buyerName } : { buyerCuit: "", buyerName: "" }),
-        }
-      : item));
+    const updatedAt = new Date().toISOString();
+    const updatedExpense = {
+      ...editing,
+      name,
+      date: editValues.date,
+      total,
+      cat: editValues.cat,
+      concept: String(editValues.concept || "").trim(),
+      isInvoiced: Boolean(editValues.isInvoiced),
+      invoiceNumber: String(editValues.invoiceNumber || "").trim(),
+      taxAmount,
+      paymentStatus: editValues.paymentStatus,
+      paymentAccount: editValues.paymentStatus === "Pagado" ? editValues.paymentAccount : "",
+      paidAt: editValues.paymentStatus === "Pagado"
+        ? editing.paymentStatus === "Pagado" ? editing.paidAt || editing.date : today()
+        : "",
+      deliveryStatus: DELIVERY_STATUSES.includes(editValues.deliveryStatus) ? editValues.deliveryStatus : "Entregado",
+      updatedAt,
+      ...(buyerKey ? { buyerCuit: formatCuit(buyerKey), buyerName } : { buyerCuit: "", buyerName: "" }),
+    };
+    setItems(current => current.map(item => item.id === editing.id ? updatedExpense : item));
+    setCashMovements(current => upsertExpenseMovement(current, updatedExpense, updatedAt, deletedCashMovementIds));
+    const existingMovement = cashMovements.find(movement => movement.expenseId === editing.id);
+    if (editValues.paymentStatus !== "Pagado" && existingMovement) {
+      setDeletedCashMovementIds(current => current.includes(existingMovement.id)
+        ? current
+        : [...current, existingMovement.id],
+      );
+    }
     if (buyerKey) setBuyerNames(current => ({ ...current, [buyerKey]: buyerName }));
     if (editValues.cat !== editing.cat) applyRule(name, editValues.cat);
     setMonth(editValues.date.slice(0, 7));
@@ -1095,7 +1245,7 @@ function App() {
     download(
       `gastos-copia-${today()}.json`,
       JSON.stringify({
-        version: 4,
+        version: 5,
         exportado: new Date().toISOString(),
         categorias: categories,
         gastos: items,
@@ -1104,6 +1254,9 @@ function App() {
         reglasComercio: merchantRules,
         compradoresCuit: buyerNames,
         proveedores: suppliers,
+        clientes: clients,
+        movimientosCaja: cashMovements,
+        movimientosCajaEliminados: deletedCashMovementIds,
       }),
       "application/json",
     );
@@ -1146,6 +1299,52 @@ function App() {
         nextSuppliers.push(imported);
         if (supplier.id) supplierIdMap.set(String(supplier.id), id);
       });
+      const nextClients = [...clients];
+      const clientIdMap = new Map();
+      (Array.isArray(data.clientes) ? data.clientes : []).forEach(client => {
+        if (!client || typeof client.name !== "string" || !client.name.trim()) return;
+        const cuit = cuitDigits(client.cuit);
+        if (cuit && !isValidCuit(cuit)) return;
+        const existing = nextClients.find(entry =>
+          (cuit && cuitDigits(entry.cuit) === cuit) ||
+          normalize(entry.name) === normalize(client.name),
+        );
+        if (existing) {
+          if (client.id) clientIdMap.set(String(client.id), existing.id);
+          return;
+        }
+        const id = typeof client.id === "string" && client.id ? client.id : makeId();
+        nextClients.push({
+          ...client,
+          id,
+          name: client.name.trim(),
+          cuit: cuit ? formatCuit(cuit) : "",
+          updatedAt: typeof client.updatedAt === "string" ? client.updatedAt : new Date().toISOString(),
+        });
+        if (client.id) clientIdMap.set(String(client.id), id);
+      });
+      const knownMovementIds = new Set(cashMovements.map(movement => movement.id));
+      const importedCashMovements = (Array.isArray(data.movimientosCaja) ? data.movimientosCaja : [])
+        .filter(movement =>
+          movement &&
+          typeof movement.date === "string" &&
+          ["Ingreso", "Egreso"].includes(movement.type) &&
+          Number(movement.amount) > 0 &&
+          PAYMENT_ACCOUNTS.includes(movement.account),
+        )
+        .filter(movement => !movement.id || !knownMovementIds.has(String(movement.id)))
+        .map(movement => ({
+          ...movement,
+          id: typeof movement.id === "string" && movement.id ? movement.id : makeId(),
+          amount: Number(movement.amount),
+          clientId: movement.clientId
+            ? clientIdMap.get(String(movement.clientId)) || String(movement.clientId)
+            : null,
+          supplierId: movement.supplierId
+            ? supplierIdMap.get(String(movement.supplierId)) || String(movement.supplierId)
+            : null,
+          expenseId: movement.expenseId ? String(movement.expenseId) : null,
+        }));
       const nextBuyerNames = { ...buyerNames };
       if (data.compradoresCuit && typeof data.compradoresCuit === "object" && !Array.isArray(data.compradoresCuit)) {
         Object.entries(data.compradoresCuit).forEach(([cuit, name]) => {
@@ -1229,6 +1428,17 @@ function App() {
       setMerchantRules(nextRules);
       setBuyerNames(nextBuyerNames);
       setSuppliers(nextSuppliers);
+      setClients(nextClients);
+      if (importedCashMovements.length) {
+        setCashMovements(current => [...current, ...importedCashMovements]);
+      }
+      const importedDeletedCashIds = Array.isArray(data.movimientosCajaEliminados)
+        ? data.movimientosCajaEliminados.filter(id => typeof id === "string")
+        : [];
+      const restoredCashIds = new Set(importedCashMovements.map(movement => movement.id));
+      setDeletedCashMovementIds(current => [...new Set([...current, ...importedDeletedCashIds])]
+        .filter(id => !restoredCashIds.has(id)),
+      );
       say(`Copia importada: ${addedItems.length} gasto(s) nuevo(s).`);
     } catch {
       say("El archivo no es una copia válida.", true);
@@ -1246,13 +1456,13 @@ function App() {
   const monthlyTotal = monthlyItems.reduce((sum, item) => sum + item.total, 0);
   const paidByAccount = PAYMENT_ACCOUNTS.map(account => ({
     account,
-    total: items
-      .filter(item =>
-        item.paymentStatus === "Pagado" &&
-        item.paymentAccount === account &&
-        (item.paidAt || item.date).slice(0, 7) === selectedMonth,
+    total: cashMovements
+      .filter(movement =>
+        movement.type === "Egreso" &&
+        movement.account === account &&
+        movement.date.slice(0, 7) === selectedMonth,
       )
-      .reduce((sum, item) => sum + item.total, 0),
+      .reduce((sum, movement) => sum + movement.amount, 0),
   }));
   const supplierDebtById = new Map();
   items.filter(item => item.paymentStatus === "Pendiente").forEach(item => {
@@ -1392,6 +1602,26 @@ function App() {
           <button className="gear" aria-label="Ajustes" title="Ajustes" onClick={() => setSettingsOpen(open => !open)}>⚙</button>
         </div>
       </div>
+
+      <nav className="section-nav" aria-label="Módulos">
+        {[
+          ["history", "Gastos"],
+          ["suppliers", "Proveedores"],
+          ["clients", "Clientes"],
+          ["cashflow", "Flujo de Caja"],
+        ].map(([tab, label]) => {
+          const selected = activeTab === tab || (tab === "history" && activeTab === "tickets");
+          return (
+            <button
+              type="button"
+              key={tab}
+              className={selected ? "section-nav-button active" : "section-nav-button"}
+              aria-current={selected ? "page" : undefined}
+              onClick={() => setActiveTab(tab)}
+            >{label}</button>
+          );
+        })}
+      </nav>
 
       {settingsOpen && (
         <div className="settings-backdrop" onMouseDown={event => {
@@ -1909,6 +2139,27 @@ function App() {
       </>
       )}
 
+      {activeTab === "suppliers" && (
+        <SuppliersPage
+          suppliers={suppliers}
+          items={items}
+          onMarkPaid={requestExpensePayment}
+        />
+      )}
+
+      {activeTab === "clients" && (
+        <ClientPage clients={clients} onSave={saveClientRecord} />
+      )}
+
+      {activeTab === "cashflow" && (
+        <CashFlowPage
+          movements={cashMovements}
+          clients={clients}
+          suppliers={suppliers}
+          onSaveIncome={saveCashIncome}
+        />
+      )}
+
       {activeTab === "history" && (
         <>
           <section className="dashboard-intro">
@@ -2364,6 +2615,38 @@ function App() {
           <button type="button" aria-label="Cerrar aviso" onClick={() => setAudioNotice("")}>×</button>
         </div>
       )}
+      <dialog
+        ref={paymentDialogRef}
+        className="cash-payment-dialog"
+        aria-labelledby="payment-dialog-title"
+        onCancel={event => {
+          event.preventDefault();
+          setPayingExpense(null);
+          setPayingAccount("");
+        }}
+      >
+        <form onSubmit={markExpenseAsPaid}>
+          <h2 id="payment-dialog-title">Registrar pago al proveedor</h2>
+          <p>{payingExpense?.name || "Gasto pendiente"} · {payingExpense ? money(payingExpense.total) : ""}</p>
+          <label htmlFor="paying-account">Cuenta de pago</label>
+          <select
+            id="paying-account"
+            required
+            value={payingAccount}
+            onChange={event => setPayingAccount(event.target.value)}
+          >
+            <option value="">Elegir cuenta…</option>
+            {PAYMENT_ACCOUNTS.map(account => <option key={account} value={account}>{account}</option>)}
+          </select>
+          <div className="row module-form-actions">
+            <button type="submit" className="primary-button">Confirmar pago</button>
+            <button type="button" className="sec" onClick={() => {
+              setPayingExpense(null);
+              setPayingAccount("");
+            }}>Cancelar</button>
+          </div>
+        </form>
+      </dialog>
       <dialog ref={dialogRef} onCancel={event => { event.preventDefault(); setEditing(null); }}>
         <form onSubmit={saveEdit}>
           <h2>Editar gasto</h2>

@@ -83,14 +83,25 @@ function mergeSuppliers(remoteSuppliers, incomingSuppliers) {
 
 function mergeSnapshots(remote = {}, incoming = {}) {
   const deletedItemIds = new Set(uniqueStrings(remote.deletedItemIds, incoming.deletedItemIds));
+  const deletedCashMovementIds = new Set(uniqueStrings(
+    remote.deletedCashMovementIds,
+    incoming.deletedCashMovementIds,
+  ));
   const rules = mergeNamedEntries(remote.merchantRules, incoming.merchantRules, entry =>
     typeof entry.name === "string" ? entry.name.trim().toLowerCase() : "",
   );
   return {
-    version: 2,
+    version: 3,
     updatedAt: new Date().toISOString(),
     items: mergeItems(remote.items, incoming.items, deletedItemIds),
     deletedItemIds: [...deletedItemIds],
+    deletedCashMovementIds: [...deletedCashMovementIds],
+    cashMovements: mergeItems(
+      remote.cashMovements,
+      incoming.cashMovements,
+      deletedCashMovementIds,
+    ),
+    clients: mergeItems(remote.clients, incoming.clients, new Set()),
     categories: Array.isArray(incoming.categories)
       ? uniqueStrings(incoming.categories)
       : uniqueStrings(remote.categories),
