@@ -58,6 +58,8 @@ Configurá estas variables en **Settings → Environment Variables** y volvé a 
 7. En **Clientes**, creá o editá el directorio comercial. En **Flujo de Caja**, registrá cobros, filtrá el libro por fecha/cuenta/tipo y verificá **Total Ingresos**, **Total Egresos** y **Haber (Saldo Neto)**.
 8. Para probar el balance, registrá un gasto pagado, marcá otro pendiente como pagado desde Proveedores y cargá un ingreso desde Flujo de Caja. En el libro deben aparecer los tres movimientos; el Haber es ingresos menos egresos, respetando los filtros seleccionados.
 9. Si corregís la categoría de un gasto, la app recuerda esa categoría para los próximos tickets del mismo comercio. Podés editar o borrar esas reglas desde ⚙.
+10. **Balance** es el dashboard inicial: elegí Este mes, Mes anterior, Últimos 3 meses, Este año o un rango personalizado para actualizar ingresos, egresos y gráficos. La caja actual y las cuentas por pagar muestran los saldos consolidados.
+11. Usá **Exportar Reporte** en Balance para descargar un CSV UTF-8 con BOM, separado por punto y coma y compatible con Excel en español. Incluye los movimientos del período, datos de proveedor/cliente, factura, IVA y enlaces a comprobantes disponibles.
 
 ## Instalar en el teléfono
 - Android (Chrome): menú ⋮ → "Instalar app" / "Agregar a pantalla principal".

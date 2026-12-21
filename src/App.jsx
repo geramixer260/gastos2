@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import CategorySelect from "./components/CategorySelect";
 import CashFlowPage from "./components/CashFlowPage";
 import ClientPage from "./components/ClientPage";
@@ -45,6 +45,7 @@ import {
   writeStored,
 } from "./lib/storage";
 
+const ExecutiveDashboard = lazy(() => import("./components/ExecutiveDashboard"));
 const PAYMENT_ACCOUNTS = CASH_ACCOUNTS;
 const PAYMENT_STATUSES = ["Pagado", "Pendiente"];
 const DELIVERY_STATUSES = ["Entregado", "Pendiente"];
@@ -195,7 +196,7 @@ function App() {
   const [filterCategory, setFilterCategory] = useState("*");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
-  const [activeTab, setActiveTab] = useState("history");
+  const [activeTab, setActiveTab] = useState("dashboard");
   const [editing, setEditing] = useState(null);
   const [editValues, setEditValues] = useState(null);
   const [payingExpense, setPayingExpense] = useState(null);
@@ -1605,6 +1606,7 @@ function App() {
 
       <nav className="section-nav" aria-label="Módulos">
         {[
+          ["dashboard", "Balance"],
           ["history", "Gastos"],
           ["suppliers", "Proveedores"],
           ["clients", "Clientes"],
@@ -2145,6 +2147,17 @@ function App() {
           items={items}
           onMarkPaid={requestExpensePayment}
         />
+      )}
+
+      {activeTab === "dashboard" && (
+        <Suspense fallback={<section className="executive-dashboard"><div className="executive-chart-empty">Cargando balance…</div></section>}>
+          <ExecutiveDashboard
+            movements={cashMovements}
+            expenses={items}
+            clients={clients}
+            suppliers={suppliers}
+          />
+        </Suspense>
       )}
 
       {activeTab === "clients" && (
